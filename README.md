@@ -6,6 +6,8 @@
 
 ## 核心特点
 
+- 按[实际输入](references/input-modes.md)区分文生、首帧、首尾帧、多参考、续写与局部编辑。按人物分配台词和反应时间，区分一次提交与一镜到底。
+
 - **三层严格分离**：将「可复用导演原则」「创作者个人偏好」与「单次项目参数」拆分保存，不把特定画幅、时长、画风、武打题材或固定曲目焊死到通用流程中。
 - **七步导演工作流**：任务判断 → 视觉卖点与高潮先行 → 内部时空预算与防过载 → 抽象词转可见画面 → 逐镜连续性核对 → 手机小屏静音盲看与失败推演 → 确定性校验与干净输出。
 - **反降级、保野心**：面对复杂镜头优先调整构图、动作顺序、节奏与信息分配，不擅自降级成站桩、摆拍、慢动作水时长或推给后期补救。
@@ -19,6 +21,7 @@ video-prompt-director/
 ├── SKILL.md                                   # 核心入口：触发条件、模式路由、七步工作流与输出契约
 ├── agents/openai.yaml                         # Codex UI 元数据与调用策略
 ├── references/
+│   ├── input-modes.md                         # 输入方式、参考素材和台词调度
 │   ├── director-method.md                     # 跨题材可复用的导演方法论
 │   ├── creator-profile.md                     # 创作者默认偏好（可按个人审美自由定制）
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
@@ -77,9 +80,14 @@ git -C ~/.codex/skills/video-prompt-director pull --ff-only
 # 校验单份提示词净稿（时间轴覆盖/空档/重叠/终点、字符数上限、净稿污染检查）
 python3 scripts/check_prompt.py tests/luban_mozi_41s_clean_prompt.txt --duration 41 --max-chars 20000 --clean
 
+# 两张图、一段视频、零音频，要求显式时间轴与逐字台词
+python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --duration 8 --require-timeline --assets 2 1 0 --verbatim "船还没走。" --clean
+
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
 ```
+
+`--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
 
 ## License
 

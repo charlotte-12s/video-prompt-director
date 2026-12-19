@@ -7,6 +7,7 @@ video-prompt-director 确定性校验脚本。
 2. 时间轴覆盖、空档、重叠、倒退与目标总时长核对
 3. 净稿元信息污染与越界声明检查（可选 --clean）
 4. Skill 目录内部链接与配置完整性检查（--check-skill）
+5. 可选的编号素材越界、原句缺失与显式时间轴检查
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -36,9 +37,9 @@ class Segment:
 TIME_RANGE_PATTERNS = [
     re.compile(
         r"(?:^|[\s【\[（(])"
-        r"(\d+(?:\.\d+)?)\s*(?:s|S|秒)?\s*[-–—~～至到]\s*"
-        r"(\d+(?:\.\d+)?)\s*(?:s|S|秒)"
-        r"(?=[\s】\]）)：:，,。\.|]|$)"
+        r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒)?\s*[-–—~～至到]\s*"
+        r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒)"
+        r"(?=[\s】\]）)：:，,。\.|]|$)", re.I
     ),
     re.compile(
         r"(?:^|[\s【\[（(])"
@@ -47,6 +48,12 @@ TIME_RANGE_PATTERNS = [
         r"(?=[\s】\]）)：:，,。\.|]|$)"
     ),
 ]
+
+ASSET_REF = re.compile(
+    r"[@＠]\s*(图片|图像|图|image|视频|video|音频|audio)\s*(\d+)(?![a-z0-9_])",
+    re.I,
+)
+ASSET_KIND = {"图片": 0, "图像": 0, "图": 0, "image": 0, "视频": 1, "video": 1, "音频": 2, "audio": 2}
 
 POLLUTION_PATTERNS = [
     (r"(?:综合评分|自评分数|导演评分|得分[：:]\s*\d+)", "疑似混入自评/打分内容"),
@@ -85,6 +92,10 @@ def check_prompt_file(
     max_chars: Optional[int],
     clean_mode: bool,
     tolerance: float = 0.02,
+    *,
+    assets: Optional[Tuple[int, int, int]] = None,
+    verbatim: Tuple[str, ...] = (),
+    require_timeline: bool = False,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -93,8 +104,21 @@ def check_prompt_file(
     errors: List[str] = []
     warnings: List[str] = []
 
-    if total_chars == 0:
+    if not non_ws_chars:
         errors.append("提示词文件为空")
+
+    if assets is not None:
+        if len(assets) != 3 or min(assets) < 0:
+            errors.append("图片、视频、音频数量须为三个非负整数")
+        else:
+            for n, line in enumerate(text.splitlines(), 1):
+                for ref in ASSET_REF.finditer(line):
+                    limit = assets[ASSET_KIND[ref[1].lower()]]
+                    if not 1 <= int(ref[2]) <= limit:
+                        errors.append(f"第 {n} 行素材编号越界：{ref[0]}，此类素材共 {limit} 个")
+    for phrase in dict.fromkeys(verbatim):
+        if not phrase.strip() or text.count(phrase) < verbatim.count(phrase):
+            errors.append(f"指定原文缺失或次数不足：{phrase}")
 
     if max_chars is not None and total_chars > max_chars:
         errors.append(f"字符数超出上限：{total_chars} > {max_chars}")
@@ -108,6 +132,10 @@ def check_prompt_file(
         ],
     }
 
+    if require_timeline:
+        for n, line in enumerate(text.splitlines(), 1):
+            if sum(len(p.findall(line)) for p in TIME_RANGE_PATTERNS) > 1:
+                errors.append(f"第 {n} 行含多个时间段，请每段独占一行")
     if segments:
         first_start = segments[0].start
         last_end = segments[-1].end
@@ -140,7 +168,9 @@ def check_prompt_file(
                     f"时间轴终点与目标时长不一致：末段终点 {last_end}s != 目标 {expected_duration}s"
                 )
     else:
-        if expected_duration is not None:
+        if require_timeline:
+            errors.append("要求显式时间轴，未检测到分段。请用 0–2秒：动作，每段独占一行")
+        elif expected_duration is not None:
             warnings.append("未在文本行首解析到时间轴分段；若本稿刻意不使用时间轴，请人工核对总时长节奏。")
 
     if clean_mode:
@@ -243,6 +273,10 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=None, help="期望总时长（秒），用于核对时间轴终点")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染与越界声明检查")
+    parser.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
+    parser.add_argument("--assets", type=int, nargs=3, metavar=("IMAGES", "VIDEOS", "AUDIO"),
+                        help="检查分类型编号的 @ 素材引用，依次提供图片、视频、音频数量")
+    parser.add_argument("--verbatim", action="append", default=[], help="必须逐字保留的片段，可重复")
     parser.add_argument("--check-skill", action="store_true", help="检查 Skill 目录结构与相对引用完整性")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
@@ -260,6 +294,9 @@ def main() -> int:
             expected_duration=args.duration,
             max_chars=args.max_chars,
             clean_mode=args.clean,
+            assets=tuple(args.assets) if args.assets is not None else None,
+            verbatim=tuple(args.verbatim),
+            require_timeline=args.require_timeline,
         )
 
     if args.json:
