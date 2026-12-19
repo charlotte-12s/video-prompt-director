@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""
+video-prompt-director 确定性校验脚本。
+
+仅执行确定性检查：
+1. 提示词字符统计与上限核对
+2. 时间轴覆盖、空档、重叠、倒退与目标总时长核对
+3. 净稿元信息污染与越界声明检查（可选 --clean）
+4. Skill 目录内部链接与配置完整性检查（--check-skill）
+
+明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+
+@dataclass
+class Segment:
+    line_no: int
+    raw: str
+    start: float
+    end: float
+
+
+# 支持常见时间段写法：
+# - 0-2.5秒 / 0.0–2.5s / 0.0s-2.5s / [0.0-2.5秒] / 【0.0—2.5秒】
+# - 0:00-0:04 / 00:00–00:04.5
+TIME_RANGE_PATTERNS = [
+    re.compile(
+        r"(?:^|[\s【\[（(])"
+        r"(\d+(?:\.\d+)?)\s*(?:s|S|秒)?\s*[-–—~～至到]\s*"
+        r"(\d+(?:\.\d+)?)\s*(?:s|S|秒)"
+        r"(?=[\s】\]）)：:，,。\.|]|$)"
+    ),
+    re.compile(
+        r"(?:^|[\s【\[（(])"
+        r"(\d{1,2}):(\d{2}(?:\.\d+)?)\s*[-–—~～至到]\s*"
+        r"(\d{1,2}):(\d{2}(?:\.\d+)?)"
+        r"(?=[\s】\]）)：:，,。\.|]|$)"
+    ),
+]
+
+POLLUTION_PATTERNS = [
+    (r"(?:综合评分|自评分数|导演评分|得分[：:]\s*\d+)", "疑似混入自评/打分内容"),
+    (r"(?:^|\n)#+\s*(?:审稿记录|问题\s*\d+|修改办法|验证方法|备选方案|操作教程)", "疑似混入审稿或教程章节"),
+    (r"(?:原稿证据|可能原因|验证方法)[：:]", "疑似混入复盘模板字段"),
+    (r"(?:已绑定原曲|已经绑定原曲|已加载原曲音频)", "越界声明：不得在仅文字描述时声称已绑定原曲"),
+    (r"(?:保证爆款|确保爆款|保证高赞|100%\s*生成成功|确保一次成功)", "越界声明：不得承诺爆款或生成成功率"),
+]
+
+
+def parse_segments(text: str) -> List[Segment]:
+    segments: List[Segment] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # 优先匹配行首或镜头标记处的时间段，避免正文内部动作跨度误算为分镜时间段
+        m_sec = TIME_RANGE_PATTERNS[0].search(stripped)
+        if m_sec and m_sec.start() <= 18:
+            start = float(m_sec.group(1))
+            end = float(m_sec.group(2))
+            segments.append(Segment(idx, m_sec.group(0).strip(), start, end))
+            continue
+
+        m_mmss = TIME_RANGE_PATTERNS[1].search(stripped)
+        if m_mmss and m_mmss.start() <= 18:
+            start = int(m_mmss.group(1)) * 60 + float(m_mmss.group(2))
+            end = int(m_mmss.group(3)) * 60 + float(m_mmss.group(4))
+            segments.append(Segment(idx, m_mmss.group(0).strip(), start, end))
+    return segments
+
+
+def check_prompt_file(
+    file_path: Path,
+    expected_duration: Optional[float],
+    max_chars: Optional[int],
+    clean_mode: bool,
+    tolerance: float = 0.02,
+) -> Tuple[bool, dict]:
+    text = file_path.read_text(encoding="utf-8")
+    total_chars = len(text)
+    non_ws_chars = len(re.sub(r"\s+", "", text))
+
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    if total_chars == 0:
+        errors.append("提示词文件为空")
+
+    if max_chars is not None and total_chars > max_chars:
+        errors.append(f"字符数超出上限：{total_chars} > {max_chars}")
+
+    segments = parse_segments(text)
+    timeline_info: dict = {
+        "segment_count": len(segments),
+        "segments": [
+            {"line": s.line_no, "raw": s.raw, "start": s.start, "end": s.end}
+            for s in segments
+        ],
+    }
+
+    if segments:
+        first_start = segments[0].start
+        last_end = segments[-1].end
+        timeline_info["first_start"] = first_start
+        timeline_info["last_end"] = last_end
+
+        if first_start > tolerance:
+            errors.append(f"时间轴未从 0 秒开始：首段起点为 {first_start}s（第 {segments[0].line_no} 行）")
+
+        for seg in segments:
+            if seg.end <= seg.start:
+                errors.append(
+                    f"第 {seg.line_no} 行时间段无效（终点 <= 起点）：{seg.raw}"
+                )
+
+        for prev, curr in zip(segments, segments[1:]):
+            gap = curr.start - prev.end
+            if gap < -tolerance:
+                errors.append(
+                    f"时间轴重叠：第 {prev.line_no} 行({prev.start}-{prev.end}s) 与第 {curr.line_no} 行({curr.start}-{curr.end}s) 重叠 {-gap:.2f}s"
+                )
+            elif gap > tolerance:
+                errors.append(
+                    f"时间轴存在空档：第 {prev.line_no} 行({prev.end}s) 到第 {curr.line_no} 行({curr.start}s) 缺失 {gap:.2f}s"
+                )
+
+        if expected_duration is not None:
+            if abs(last_end - expected_duration) > tolerance:
+                errors.append(
+                    f"时间轴终点与目标时长不一致：末段终点 {last_end}s != 目标 {expected_duration}s"
+                )
+    else:
+        if expected_duration is not None:
+            warnings.append("未在文本行首解析到时间轴分段；若本稿刻意不使用时间轴，请人工核对总时长节奏。")
+
+    if clean_mode:
+        for pattern, reason in POLLUTION_PATTERNS:
+            for m in re.finditer(pattern, text):
+                snippet = m.group(0).replace("\n", " ").strip()
+                errors.append(f"净稿污染检查未通过（{reason}）：命中 `{snippet}`")
+
+    passed = len(errors) == 0
+    result = {
+        "file": str(file_path),
+        "passed": passed,
+        "char_count": total_chars,
+        "non_whitespace_char_count": non_ws_chars,
+        "max_chars": max_chars,
+        "expected_duration": expected_duration,
+        "clean_mode": clean_mode,
+        "timeline": timeline_info,
+        "errors": errors,
+        "warnings": warnings,
+        "note": "本脚本仅执行确定性格式、时间轴、字符数与净稿污染检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
+    }
+    return passed, result
+
+
+def check_skill_dir(skill_dir: Path) -> Tuple[bool, dict]:
+    errors: List[str] = []
+    warnings: List[str] = []
+    checked_links: List[dict] = []
+
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.exists():
+        return False, {"passed": False, "errors": [f"缺少 SKILL.md：{skill_md}"]}
+
+    content = skill_md.read_text(encoding="utf-8")
+    fm_match = re.match(r"^---\n(.*?)\n---", content, re.DOTALL)
+    skill_name = ""
+    if not fm_match:
+        errors.append("SKILL.md 缺少合法 YAML frontmatter")
+    else:
+        fm_text = fm_match.group(1)
+        name_m = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm_text, re.MULTILINE)
+        desc_m = re.search(r"^description:\s*(.+)$", fm_text, re.MULTILINE)
+        if not name_m:
+            errors.append("SKILL.md frontmatter 缺少合法的 name 字段")
+        else:
+            skill_name = name_m.group(1).strip()
+            if skill_name != skill_dir.name:
+                warnings.append(f"frontmatter name ({skill_name}) 与目录名 ({skill_dir.name}) 不一致")
+        if not desc_m:
+            errors.append("SKILL.md frontmatter 缺少 description 字段")
+
+    # 检查 SKILL.md 和 references/*.md 中的相对链接
+    md_files = [skill_md]
+    refs_dir = skill_dir / "references"
+    if refs_dir.exists():
+        md_files.extend(sorted(refs_dir.glob("*.md")))
+
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    for md_file in md_files:
+        md_text = md_file.read_text(encoding="utf-8")
+        for m in link_re.finditer(md_text):
+            target = m.group(1).strip()
+            if target.startswith(("http://", "https://", "file://", "#")):
+                continue
+            target_path = target.split("#", 1)[0]
+            resolved = (md_file.parent / target_path).resolve()
+            exists = resolved.exists()
+            checked_links.append(
+                {"source": str(md_file.relative_to(skill_dir)), "target": target, "exists": exists}
+            )
+            if not exists:
+                errors.append(f"死链：{md_file.relative_to(skill_dir)} -> {target}")
+
+    # 检查 agents/openai.yaml
+    openai_yaml = skill_dir / "agents" / "openai.yaml"
+    if openai_yaml.exists():
+        oy_text = openai_yaml.read_text(encoding="utf-8")
+        if skill_name and f"${skill_name}" not in oy_text:
+            warnings.append(f"agents/openai.yaml 的 default_prompt 中未发现 `${skill_name}`")
+    else:
+        warnings.append("未找到 agents/openai.yaml")
+
+    passed = len(errors) == 0
+    return passed, {
+        "skill_dir": str(skill_dir),
+        "skill_name": skill_name,
+        "passed": passed,
+        "checked_links_count": len(checked_links),
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="video-prompt-director 确定性校验工具（时间轴/字符数/净稿污染/Skill引用）"
+    )
+    parser.add_argument("target", help="提示词文件路径，或在配合 --check-skill 时为 Skill 目录路径")
+    parser.add_argument("--duration", type=float, default=None, help="期望总时长（秒），用于核对时间轴终点")
+    parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
+    parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染与越界声明检查")
+    parser.add_argument("--check-skill", action="store_true", help="检查 Skill 目录结构与相对引用完整性")
+    parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
+    args = parser.parse_args()
+
+    target_path = Path(args.target).expanduser().resolve()
+    if not target_path.exists():
+        print(f"ERROR: 目标路径不存在: {target_path}", file=sys.stderr)
+        return 2
+
+    if args.check_skill:
+        passed, result = check_skill_dir(target_path)
+    else:
+        passed, result = check_prompt_file(
+            target_path,
+            expected_duration=args.duration,
+            max_chars=args.max_chars,
+            clean_mode=args.clean,
+        )
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        status = "PASS" if passed else "FAIL"
+        print(f"[{status}] {target_path}")
+        if not args.check_skill:
+            print(
+                f"字符统计：总计 {result['char_count']} 字（非空白 {result['non_whitespace_char_count']} 字）"
+                + (f" / 上限 {result['max_chars']} 字" if result["max_chars"] else "")
+            )
+            tl = result["timeline"]
+            if tl["segment_count"] > 0:
+                print(
+                    f"时间轴：解析到 {tl['segment_count']} 段，范围 {tl['first_start']}s - {tl['last_end']}s"
+                    + (f"（目标 {result['expected_duration']}s）" if result["expected_duration"] is not None else "")
+                )
+            else:
+                print("时间轴：未检测到行首时间分段")
+        else:
+            print(f"Skill 名称：{result.get('skill_name')} | 已校验相对链接数：{result['checked_links_count']}")
+
+        for w in result.get("warnings", []):
+            print(f"  [WARN] {w}")
+        for e in result.get("errors", []):
+            print(f"  [ERR]  {e}")
+        if "note" in result:
+            print(f"说明：{result['note']}")
+
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

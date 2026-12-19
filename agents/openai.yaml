@@ -1,0 +1,7 @@
+interface:
+  display_name: "视频提示词导演"
+  short_description: "将创意写成可直接提交的高质量中文视频提示词，支持审稿与对照成片修订。"
+  default_prompt: "请使用 $video-prompt-director 帮我把这段创意写成可直接提交给视频模型的中文提示词。"
+
+policy:
+  allow_implicit_invocation: true
