@@ -30,22 +30,35 @@ video-prompt-director/
 └── README.md
 ```
 
-## 安装与双端实时同步
+## 安装与更新
 
-### 1. 安装到 Codex
+### 安装到 Codex
+
+在 macOS 或 Linux 终端运行以下命令。若目标目录已存在，请先确认它是否已经是本仓库的本地副本。
 
 ```bash
-git clone <你的仓库地址> ~/.codex/skills/video-prompt-director
+mkdir -p ~/.codex/skills
+git clone https://github.com/charlotte-12s/video-prompt-director.git ~/.codex/skills/video-prompt-director
 ```
 
-### 2. 同步安装到 Antigravity（单源软链接，改一次双端实时生效）
+打开新对话，输入 `$video-prompt-director` 和你的创作需求。下方有三个可直接试用的例子。
+
+### 让 Antigravity 共用同一份 Skill（可选）
+
+如果 `~/.agents/skills/video-prompt-director` 尚不存在，可以创建软链接。
 
 ```bash
 mkdir -p ~/.agents/skills
 ln -s ~/.codex/skills/video-prompt-director ~/.agents/skills/video-prompt-director
 ```
 
-> 后续只需在 `~/.codex/skills/video-prompt-director` 中迭代修改并 `git push`，即可同时保持 **Codex + Antigravity + GitHub** 三端实时同步。
+### 获取更新
+
+```bash
+git -C ~/.codex/skills/video-prompt-director pull --ff-only
+```
+
+软链接会让两端读取同一份本地文件。使用 Git 拉取更新前，请先保存个人修改，尤其是 [创作者偏好](references/creator-profile.md)。安装本 Skill 不会自动上传你的修改或对话。
 
 ## 调用示例
 
