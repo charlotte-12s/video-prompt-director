@@ -60,6 +60,21 @@ class PromptChecks(unittest.TestCase):
             self.check(text, *args, ok=False)
         self.assertTrue(self.check("一镜到底", "--duration", "8")["warnings"])
 
+    def test_source_edits(self):
+        args = ["--duration", "12", "--source-ranges", "--clean"]
+        edit = "只把原片第3–5秒和第8–9秒的表镜高光改成暖金，其余不变。"
+        result = self.check(edit, *args)
+        self.assertEqual([(x["start"], x["end"]) for x in result["timeline"]["segments"]],
+                         [(3, 5), (8, 9)])
+        self.check("原片 00:03–00:05 调光\n00:08–00:12 留暗", *args)
+        self.check("3–5秒 调光\n8–9秒 留暗", "--require-timeline", "--duration", "12", ok=False)
+
+    def test_invalid_source_edits(self):
+        for text in ["缺时码", "12–13秒", "2–1秒", "3–3秒", "3–6秒和4–8秒",
+                     "8–9秒和3–5秒", "第2–3秒和第11–13秒", "00:00–00:64"]:
+            self.check(text, "--duration", "12", "--source-ranges", ok=False)
+        self.check("00:00–00:64", "--source-ranges", ok=False)
+
     def test_clean(self):
         self.check("   ", ok=False)
         self.check("原稿证据：一句话", "--clean", ok=False)

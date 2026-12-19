@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -86,6 +87,30 @@ def parse_segments(text: str) -> List[Segment]:
     return segments
 
 
+# 源片时码可嵌入编辑句，也可在同一行列出多段。无单位的数值区间不视为秒数。
+SOURCE_RANGE = re.compile(
+    r"(?<![0-9.:+\-−])(?:(?P<m1>\d{1,2}):(?P<s1>\d{2}(?:\.\d+)?)"
+    r"\s*[-–—~～至到]\s*(?P<m2>\d{1,2}):(?P<s2>\d{2}(?:\.\d+)?)"
+    r"(?![\d.])|(?P<a>\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒)?"
+    r"\s*[-–—~～至到]\s*(?P<b>\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒))", re.I
+)
+
+
+def source_segments(text: str, errors: List[str]) -> List[Segment]:
+    segments = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        for match in SOURCE_RANGE.finditer(line):
+            if match["m1"] is not None:
+                if max(float(match["s1"]), float(match["s2"])) >= 60:
+                    errors.append(f"第 {idx} 行分秒时码无效：{match[0]}")
+                start = int(match["m1"]) * 60 + float(match["s1"])
+                end = int(match["m2"]) * 60 + float(match["s2"])
+            else:
+                start, end = float(match["a"]), float(match["b"])
+            segments.append(Segment(idx, match[0], start, end))
+    return segments
+
+
 def check_prompt_file(
     file_path: Path,
     expected_duration: Optional[float],
@@ -96,6 +121,7 @@ def check_prompt_file(
     assets: Optional[Tuple[int, int, int]] = None,
     verbatim: Tuple[str, ...] = (),
     require_timeline: bool = False,
+    source_ranges: bool = False,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -123,8 +149,11 @@ def check_prompt_file(
     if max_chars is not None and total_chars > max_chars:
         errors.append(f"字符数超出上限：{total_chars} > {max_chars}")
 
-    segments = parse_segments(text)
+    if expected_duration is not None and (not math.isfinite(expected_duration) or expected_duration <= 0):
+        errors.append("时长必须是有限正数")
+    segments = source_segments(text, errors) if source_ranges else parse_segments(text)
     timeline_info: dict = {
+        "mode": "source_ranges" if source_ranges else "full",
         "segment_count": len(segments),
         "segments": [
             {"line": s.line_no, "raw": s.raw, "start": s.start, "end": s.end}
@@ -132,7 +161,7 @@ def check_prompt_file(
         ],
     }
 
-    if require_timeline:
+    if require_timeline and not source_ranges:
         for n, line in enumerate(text.splitlines(), 1):
             if sum(len(p.findall(line)) for p in TIME_RANGE_PATTERNS) > 1:
                 errors.append(f"第 {n} 行含多个时间段，请每段独占一行")
@@ -142,10 +171,12 @@ def check_prompt_file(
         timeline_info["first_start"] = first_start
         timeline_info["last_end"] = last_end
 
-        if first_start > tolerance:
+        if not source_ranges and first_start > tolerance:
             errors.append(f"时间轴未从 0 秒开始：首段起点为 {first_start}s（第 {segments[0].line_no} 行）")
 
         for seg in segments:
+            if source_ranges and expected_duration is not None and seg.end > expected_duration:
+                errors.append(f"第 {seg.line_no} 行超出源片时长：{seg.end}s > {expected_duration}s")
             if seg.end <= seg.start:
                 errors.append(
                     f"第 {seg.line_no} 行时间段无效（终点 <= 起点）：{seg.raw}"
@@ -153,22 +184,26 @@ def check_prompt_file(
 
         for prev, curr in zip(segments, segments[1:]):
             gap = curr.start - prev.end
-            if gap < -tolerance:
+            if source_ranges and curr.start < prev.end:
+                errors.append(f"第 {curr.line_no} 行源片区间重叠或倒序：{curr.raw}")
+            elif gap < -tolerance:
                 errors.append(
                     f"时间轴重叠：第 {prev.line_no} 行({prev.start}-{prev.end}s) 与第 {curr.line_no} 行({curr.start}-{curr.end}s) 重叠 {-gap:.2f}s"
                 )
-            elif gap > tolerance:
+            elif not source_ranges and gap > tolerance:
                 errors.append(
                     f"时间轴存在空档：第 {prev.line_no} 行({prev.end}s) 到第 {curr.line_no} 行({curr.start}s) 缺失 {gap:.2f}s"
                 )
 
-        if expected_duration is not None:
+        if expected_duration is not None and not source_ranges:
             if abs(last_end - expected_duration) > tolerance:
                 errors.append(
                     f"时间轴终点与目标时长不一致：末段终点 {last_end}s != 目标 {expected_duration}s"
                 )
     else:
-        if require_timeline:
+        if source_ranges:
+            errors.append("未检测到源片区间，请写为 3–5秒 或 00:03–00:05")
+        elif require_timeline:
             errors.append("要求显式时间轴，未检测到分段。请用 0–2秒：动作，每段独占一行")
         elif expected_duration is not None:
             warnings.append("未在文本行首解析到时间轴分段；若本稿刻意不使用时间轴，请人工核对总时长节奏。")
@@ -270,10 +305,12 @@ def main() -> int:
         description="video-prompt-director 确定性校验工具（时间轴/字符数/净稿污染/Skill引用）"
     )
     parser.add_argument("target", help="提示词文件路径，或在配合 --check-skill 时为 Skill 目录路径")
-    parser.add_argument("--duration", type=float, default=None, help="期望总时长（秒），用于核对时间轴终点")
+    parser.add_argument("--duration", type=float, default=None, help="完整时间轴目标时长或源片时长（秒）")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染与越界声明检查")
-    parser.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
+    timeline = parser.add_mutually_exclusive_group()
+    timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
+    timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
     parser.add_argument("--assets", type=int, nargs=3, metavar=("IMAGES", "VIDEOS", "AUDIO"),
                         help="检查分类型编号的 @ 素材引用，依次提供图片、视频、音频数量")
     parser.add_argument("--verbatim", action="append", default=[], help="必须逐字保留的片段，可重复")
@@ -297,6 +334,7 @@ def main() -> int:
             assets=tuple(args.assets) if args.assets is not None else None,
             verbatim=tuple(args.verbatim),
             require_timeline=args.require_timeline,
+            source_ranges=args.source_ranges,
         )
 
     if args.json:
@@ -311,9 +349,10 @@ def main() -> int:
             )
             tl = result["timeline"]
             if tl["segment_count"] > 0:
+                limit_label = "源片时长" if args.source_ranges else "目标"
                 print(
                     f"时间轴：解析到 {tl['segment_count']} 段，范围 {tl['first_start']}s - {tl['last_end']}s"
-                    + (f"（目标 {result['expected_duration']}s）" if result["expected_duration"] is not None else "")
+                    + (f"（{limit_label} {result['expected_duration']}s）" if result["expected_duration"] is not None else "")
                 )
             else:
                 print("时间轴：未检测到行首时间分段")

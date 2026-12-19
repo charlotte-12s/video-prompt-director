@@ -4,15 +4,12 @@
 
 将创意转化为可直接提交给视频模型（可灵、即梦、海螺、Veo、Sora 等）的高水准单段中文提示词，也支持对旧稿进行导演级审稿、对照成片定位问题并进行定向修订。
 
-## 核心特点
+## 按素材、影像形式与用途选择写法
 
-- 按[实际输入](references/input-modes.md)区分文生、首帧、首尾帧、多参考、续写与局部编辑。按人物分配台词和反应时间，区分一次提交与一镜到底。
-
-- **三层严格分离**：将「可复用导演原则」「创作者个人偏好」与「单次项目参数」拆分保存，不把特定画幅、时长、画风、武打题材或固定曲目焊死到通用流程中。
-- **七步导演工作流**：任务判断 → 视觉卖点与高潮先行 → 内部时空预算与防过载 → 抽象词转可见画面 → 逐镜连续性核对 → 手机小屏静音盲看与失败推演 → 确定性校验与干净输出。
-- **反降级、保野心**：面对复杂镜头优先调整构图、动作顺序、节奏与信息分配，不擅自降级成站桩、摆拍、慢动作水时长或推给后期补救。
-- **模式严格隔离**：支持「从零创作」「只审稿不改写」「对照片稿复盘」「定向修订」「只输出净稿」，严禁越权输出或混入自评打分与空洞承诺。
-- **确定性校验脚本**：自带 `scripts/check_prompt.py`，做字符数/上限统计、时间轴覆盖/空档/重叠/终点校验、净稿污染与越界声明检查以及 Skill 内部引用检查（明确不假装评判画面美感或成片效果）。
+- [生成与编辑方式](references/input-modes.md)覆盖文生、首帧、首尾帧、多参考、续写、局部编辑、整片转绘、音频驱动与循环。第六节以同一滴失重咖啡演示六种写法。
+- [影像形式与题材](references/visual-language.md)涵盖真人、二维、三维、定格、真人特效合成。科幻、悬疑、动作、纪录、产品、口播等需求可以组合。真人科幻用演员动作和光影证实异常现象，三维产品广告通过材质与运动展示可见特征。
+- 默认给一份中文净稿，沿用创作者已经确定的设定。只审稿不改写、只改某段、成片复盘分别处理。审片时区分可见事实和需要生成验证的推测。
+- 个人偏好与项目条件分开。复杂镜头保留创作目标，优先重排构图、时机与信息。无需把过往案例的时长、画面风格或打斗情节带进新任务。
 
 ## 目录结构
 
@@ -22,6 +19,7 @@ video-prompt-director/
 ├── agents/openai.yaml                         # Codex UI 元数据与调用策略
 ├── references/
 │   ├── input-modes.md                         # 输入方式、参考素材和台词调度
+│   ├── visual-language.md                     # 真人、科幻等影像形式与题材写法
 │   ├── director-method.md                     # 跨题材可复用的导演方法论
 │   ├── creator-profile.md                     # 创作者默认偏好（可按个人审美自由定制）
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
@@ -44,7 +42,7 @@ mkdir -p ~/.codex/skills
 git clone https://github.com/charlotte-12s/video-prompt-director.git ~/.codex/skills/video-prompt-director
 ```
 
-打开新对话，输入 `$video-prompt-director` 和你的创作需求。下方有三个可直接试用的例子。
+打开新对话，输入 `$video-prompt-director` 和你的创作需求。下方有可直接试用的例子。
 
 ### 让 Antigravity 共用同一份 Skill（可选）
 
@@ -67,6 +65,10 @@ git -C ~/.codex/skills/video-prompt-director pull --ff-only
 
 在 Codex（`$video-prompt-director`）或 Antigravity 中直接对话触发：
 
+- **真人科幻图生视频**
+  > 首帧里工程师已经伸手去接漂浮的水滴。6 秒真人科幻，保持这个机位，用水滴的运动让她察觉重力恢复。只给净稿。
+- **产品局部编辑**
+  > 原片 12 秒，仅在 3–5 秒、8–9 秒把手表玻璃上的白色高光改为暖金色。表盘、指针、手势和原声保持原样。写可提交的编辑提示词。
 - **从零创作（只要净稿）**
   > 请使用 `$video-prompt-director`，帮我写一条 25 秒、9:16 竖屏、水墨国风的短视频提示词：李白月下舞剑斗青莲幻影。只要净稿，不要解释。
 - **只审稿不改写**
@@ -83,11 +85,16 @@ python3 scripts/check_prompt.py tests/luban_mozi_41s_clean_prompt.txt --duration
 # 两张图、一段视频、零音频，要求显式时间轴与逐字台词
 python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --duration 8 --require-timeline --assets 2 1 0 --verbatim "船还没走。" --clean
 
+# 局部改片允许保留未修改时段，duration 此时为源片总长
+python3 scripts/check_prompt.py tests/sample_watch_edit.txt --duration 12 --source-ranges --clean
+
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
 ```
 
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
+
+`--source-ranges` 用于同一源片中按序、互不重叠的编辑区间，可写成 3–5秒 或 00:03–00:05。不同源片分开检查。只解析能识别的区间，请另核对是否漏写目标时段。不要与完整时间轴校验混用。
 
 ## License
 
