@@ -8,6 +8,7 @@
 
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
+- [动作与奇观设计](references/spectacle.md)从小处示范能力，沿用同一规律放大场面，用不同的攻防结果表现性格。变身保留身份，材料转移交代归属。复盘时分开评估原稿、执行与观感。
 - [场面设计与声画节奏](references/scene-direction.md)用不同题材的短例说明如何引导视线、设计标志性画面、区分人物动作、安排节奏与光色、衔接声音和镜头，并在信息过多时取舍。
 - [动作与连续性检查](references/director-method.md)第四节覆盖动作逆推、肢体占用、关键帧构图、伏笔回收及道具状态。润色前后核对物理细节，攻击或交接时检查距离、障碍和时机。高潮段落按观看顺序分配信息，特效最强时也要保住指定主体的辨识度。
 - [跨镜动作与空间](references/continuity.md)检查画外运动与支撑、观众如何理解动作规律、移动中的地标、相似道具与遮挡过程。
@@ -27,6 +28,7 @@ video-prompt-director/
 │   ├── input-modes.md                         # 输入方式、参考素材和台词调度
 │   ├── visual-language.md                     # 真人、科幻等影像形式与题材写法
 │   ├── scene-direction.md                     # 视觉焦点、人物动作、光色与声画节奏
+│   ├── spectacle.md                           # 视觉风格、能力运用、攻防结果、材料转化
 │   ├── continuity.md                          # 跨镜动作、动态空间、道具辨识与遮挡
 │   ├── director-method.md                     # 跨题材可复用的导演方法论
 │   ├── creator-profile.md                     # 创作者默认偏好（可按个人审美自由定制）
@@ -98,6 +100,9 @@ python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --duration 8 --requ
 # 局部改片允许保留未修改时段，duration 此时为源片总长
 python3 scripts/check_prompt.py tests/sample_watch_edit.txt --duration 12 --source-ranges --clean
 
+# 多行分镜可查看段落分布，定位需要回读的原文行
+python3 scripts/check_prompt.py tests/luban_mozi_41s_clean_prompt.txt --segment-stats --duration 41
+
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
 ```
@@ -105,6 +110,8 @@ python3 scripts/check_prompt.py --check-skill .
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
 
 `--source-ranges` 用于同一源片中按序、互不重叠的编辑区间，可写成 3–5秒 或 00:03–00:05。不同源片分开检查。只解析能识别的区间，请另核对是否漏写目标时段。不要与完整时间轴校验混用。
+
+`--segment-stats` 要求完整时间轴，每段的时码单独起一行。统计从时码后到下段之前的非空文字行和非空白字符，含段名、对白和音效。遇到以“全片、全局、最终生成、最终质量、负面、附录、片尾说明”起头的独立【章节】或 Markdown 标题时停止计入当前段。其余未标记尾注会计入末段。可配合 `--json` 读取各段 `stats`。不与 `--source-ranges`、`--check-skill` 混用。统计仅帮助回读原文，字数和行数不能决定可拍性。
 
 ## License
 

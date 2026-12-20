@@ -8,6 +8,7 @@ video-prompt-director 确定性校验脚本。
 3. 净稿元信息污染与越界声明检查（可选 --clean）
 4. Skill 目录内部链接与配置完整性检查（--check-skill）
 5. 可选的编号素材越界、原句缺失与显式时间轴检查
+6. 可选的分段时长、文本行数和非空白字符分布
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -113,6 +114,32 @@ def source_segments(text: str, errors: List[str]) -> List[Segment]:
     return segments
 
 
+# 独占一行的全局章节标题结束当前分镜。段内的【音效】等小标题仍计入。
+GLOBAL_SECTION = re.compile(
+    r"^(?:#{1,6}\s+|【(?=[^】]+】$))(?:全片|全局|最终生成|最终质量|负面|附录|片尾说明)"
+)
+
+
+def add_segment_stats(text: str, timeline: dict) -> None:
+    """统计时码之后的文字，保留标题和声画描述。行数不推算动作数。"""
+    lines = text.splitlines()
+    segments = timeline["segments"]
+    for i, seg in enumerate(segments):
+        start = seg["line"] - 1
+        stop = segments[i + 1]["line"] - 1 if i + 1 < len(segments) else len(lines)
+        first = lines[start].partition(seg["raw"])[2].lstrip(" \t】]）：:)")
+        body = [first]
+        for line in lines[start + 1:stop]:
+            if GLOBAL_SECTION.match(line.strip()):
+                break
+            body.append(line)
+        seg["stats"] = {
+            "seconds": round(seg["end"] - seg["start"], 6),
+            "text_lines": sum(bool(line.strip()) for line in body),
+            "non_whitespace_chars": len(re.sub(r"\s+", "", "".join(body))),
+        }
+
+
 def check_prompt_file(
     file_path: Path,
     expected_duration: Optional[float],
@@ -124,6 +151,7 @@ def check_prompt_file(
     verbatim: Tuple[str, ...] = (),
     require_timeline: bool = False,
     source_ranges: bool = False,
+    segment_stats: bool = False,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -162,6 +190,13 @@ def check_prompt_file(
             for s in segments
         ],
     }
+
+    if segment_stats:
+        if source_ranges:
+            errors.append("分段统计仅适用于完整时间轴")
+        else:
+            require_timeline = True
+            add_segment_stats(text, timeline_info)
 
     if require_timeline and not source_ranges:
         for n, line in enumerate(text.splitlines(), 1):
@@ -313,12 +348,17 @@ def main() -> int:
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
+    parser.add_argument("--segment-stats", action="store_true",
+                        help="要求完整时间轴，列出各段时长、非空描述行与非空白字符数")
     parser.add_argument("--assets", type=int, nargs=3, metavar=("IMAGES", "VIDEOS", "AUDIO"),
                         help="检查分类型编号的 @ 素材引用，依次提供图片、视频、音频数量")
     parser.add_argument("--verbatim", action="append", default=[], help="必须逐字保留的片段，可重复")
     parser.add_argument("--check-skill", action="store_true", help="检查 Skill 目录结构与相对引用完整性")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
+
+    if args.segment_stats and (args.source_ranges or args.check_skill):
+        parser.error("--segment-stats 仅适用于完整提示词时间轴")
 
     target_path = Path(args.target).expanduser().resolve()
     if not target_path.exists():
@@ -337,6 +377,7 @@ def main() -> int:
             verbatim=tuple(args.verbatim),
             require_timeline=args.require_timeline,
             source_ranges=args.source_ranges,
+            segment_stats=args.segment_stats,
         )
 
     if args.json:
@@ -356,6 +397,12 @@ def main() -> int:
                     f"时间轴：解析到 {tl['segment_count']} 段，范围 {tl['first_start']}s - {tl['last_end']}s"
                     + (f"（{limit_label} {result['expected_duration']}s）" if result["expected_duration"] is not None else "")
                 )
+                if args.segment_stats:
+                    print("段落分布（含标题和音效，行数不代表动作或镜头数）")
+                    for seg in tl["segments"]:
+                        stat = seg["stats"]
+                        print(f"  第{seg['line']}行 {seg['raw']} | {stat['seconds']:g}秒 | "
+                              f"{stat['text_lines']}行 | {stat['non_whitespace_chars']}个非空白字符")
             else:
                 print("时间轴：未检测到行首时间分段")
         else:

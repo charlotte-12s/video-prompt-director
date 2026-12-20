@@ -60,6 +60,34 @@ class PromptChecks(unittest.TestCase):
             self.check(text, *args, ok=False)
         self.assertTrue(self.check("一镜到底", "--duration", "8")["warnings"])
 
+    def test_segment_stats(self):
+        text = ("全片说明\n【0—1.5秒】：压弯\n\n镜面 朝上\n音效：轻响\n"
+                "00:01.5–00:03\n反射。\n【全片音频要求】\n余音保持")
+        self.assertNotIn("stats", self.check(text)["timeline"]["segments"][0])
+        rows = self.check(text, "--segment-stats", "--duration", "3")["timeline"]["segments"]
+        self.assertEqual(rows[0]["stats"], {"seconds": 1.5, "text_lines": 3,
+                                            "non_whitespace_chars": len("压弯镜面朝上音效：轻响")})
+        self.assertEqual(rows[1]["stats"], {"seconds": 1.5, "text_lines": 1,
+                                            "non_whitespace_chars": 3})
+
+    def test_segment_scope(self):
+        text = "0–3秒\n【全片主角】她回头。\n【音效】\n铃声。\n【最终质量】\n不入分镜"
+        seg = self.check(text, "--segment-stats")["timeline"]["segments"][0]
+        self.assertEqual(seg["stats"]["text_lines"], 3)
+        for flag in ("--source-ranges", "--check-skill"):
+            r = subprocess.run([sys.executable, str(CHECKER), str(ROOT), "--segment-stats", flag],
+                               text=True, capture_output=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--segment-stats", r.stderr)
+
+    def test_segment_stats_respects_timeline(self):
+        self.check("只有说明", "--segment-stats", ok=False)
+        self.check("0–2秒 拔剑 2–3秒 还鞘", "--segment-stats", ok=False)
+        self.check("0–2秒 挥手\n3–4秒 回头", "--segment-stats", ok=False)
+        text = "0–1秒 " + "纹" * 1000 + "\n## 负面约束\n无字幕"
+        row = self.check(text, "--segment-stats")["timeline"]["segments"][0]
+        self.assertEqual(row["stats"]["non_whitespace_chars"], 1000)
+
     def test_source_edits(self):
         args = ["--duration", "12", "--source-ranges", "--clean"]
         edit = "只把原片第3–5秒和第8–9秒的表镜高光改成暖金，其余不变。"
