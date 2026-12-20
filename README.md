@@ -8,6 +8,7 @@
 
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
+- [场面设计与声画节奏](references/scene-direction.md)用不同题材的短例说明如何引导视线、设计标志性画面、区分人物动作、安排节奏与光色、衔接声音和镜头，并在信息过多时取舍。
 - [动作与连续性检查](references/director-method.md)第四节覆盖动作逆推、肢体占用、关键帧构图、伏笔回收及道具状态。写稿时按场景选用，审稿时定位最早的断点。
 - [生成与编辑方式](references/input-modes.md)覆盖文生、首帧、首尾帧、多参考、续写、局部编辑、整片转绘、音频驱动与循环。第六节以同一滴失重咖啡演示六种写法。
 - [影像形式与题材](references/visual-language.md)涵盖真人、二维、三维、定格、真人特效合成。科幻、悬疑、动作、纪录、产品、口播等需求可以组合。真人科幻用演员动作和光影证实异常现象，三维产品广告通过材质与运动展示可见特征。
@@ -23,6 +24,7 @@ video-prompt-director/
 ├── references/
 │   ├── input-modes.md                         # 输入方式、参考素材和台词调度
 │   ├── visual-language.md                     # 真人、科幻等影像形式与题材写法
+│   ├── scene-direction.md                     # 视觉焦点、人物动作、光色与声画节奏
 │   ├── director-method.md                     # 跨题材可复用的导演方法论
 │   ├── creator-profile.md                     # 创作者默认偏好（可按个人审美自由定制）
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
