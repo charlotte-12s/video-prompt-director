@@ -41,13 +41,13 @@ TIME_RANGE_PATTERNS = [
         r"(?:^|[\s【\[（(])"
         r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒)?\s*[-–—~～至到]\s*"
         r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|秒)"
-        r"(?=[\s】\]）)：:，,。\.|]|$)", re.I
+        r"(?=[\s】\]）)：:，,。\.|｜]|$)", re.I
     ),
     re.compile(
         r"(?:^|[\s【\[（(])"
         r"(\d{1,2}):(\d{2}(?:\.\d+)?)\s*[-–—~～至到]\s*"
         r"(\d{1,2}):(\d{2}(?:\.\d+)?)"
-        r"(?=[\s】\]）)：:，,。\.|]|$)"
+        r"(?=[\s】\]）)：:，,。\.|｜]|$)"
     ),
 ]
 
@@ -127,7 +127,7 @@ def add_segment_stats(text: str, timeline: dict) -> None:
     for i, seg in enumerate(segments):
         start = seg["line"] - 1
         stop = segments[i + 1]["line"] - 1 if i + 1 < len(segments) else len(lines)
-        first = lines[start].partition(seg["raw"])[2].lstrip(" \t】]）：:)")
+        first = lines[start].partition(seg["raw"])[2].lstrip(" \t】]）：:)|｜")
         body = [first]
         for line in lines[start + 1:stop]:
             if GLOBAL_SECTION.match(line.strip()):

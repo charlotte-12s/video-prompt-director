@@ -1,6 +1,6 @@
 interface:
   display_name: "视频提示词导演"
-  short_description: "按素材与题材编写视频提示词，检查跨镜动作与遮挡，对比多版成片并局部修订。"
+  short_description: "按素材、题材和风格编写视频提示词，设计运镜与声画节奏，对照成片局部修订。"
   default_prompt: "请使用 $video-prompt-director 根据我的素材、题材和目标平台，写一份可直接使用的中文视频提示词。"
 
 policy:

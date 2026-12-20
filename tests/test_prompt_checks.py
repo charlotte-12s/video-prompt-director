@@ -60,6 +60,15 @@ class PromptChecks(unittest.TestCase):
             self.check(text, *args, ok=False)
         self.assertTrue(self.check("一镜到底", "--duration", "8")["warnings"])
 
+    def test_heading_separators(self):
+        for separator in ("｜", "|"):
+            with self.subTest(separator=separator):
+                body = f"00–02秒{separator}入画\n雨停\n00:02–00:04{separator}收伞"
+                rows = self.check(body, "--segment-stats", "--duration", "4")["timeline"]["segments"]
+                self.assertEqual([(r["start"], r["end"]) for r in rows], [(0, 2), (2, 4)])
+                self.assertEqual([r["stats"]["non_whitespace_chars"] for r in rows], [4, 2])
+        self.check("00–02秒｜入画\n03–04秒｜收伞", "--duration", "4", "--require-timeline", ok=False)
+
     def test_segment_stats(self):
         text = ("全片说明\n【0—1.5秒】：压弯\n\n镜面 朝上\n音效：轻响\n"
                 "00:01.5–00:03\n反射。\n【全片音频要求】\n余音保持")
