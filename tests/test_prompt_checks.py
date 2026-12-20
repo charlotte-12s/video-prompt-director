@@ -75,6 +75,12 @@ class PromptChecks(unittest.TestCase):
             self.check(text, "--duration", "12", "--source-ranges", ok=False)
         self.check("00:00–00:64", "--source-ranges", ok=False)
 
+    def test_review_notes_stay_out_of_prompt(self):
+        for note in ["## 多版本评审", "- **选片依据**：乙版完整", "首次偏离: 1.2秒", "验收条件：保留机位"]:
+            self.check("柜门缓缓开启。\n" + note, "--clean", ok=False)
+        self.check("她把写着“选片依据：色彩”的卡片递给同事。", "--clean")
+        self.check("选片结论：甲版保留")
+
     def test_clean(self):
         self.check("   ", ok=False)
         self.check("原稿证据：一句话", "--clean", ok=False)
