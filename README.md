@@ -8,6 +8,7 @@
 
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
+- [改稿复核](references/revision.md)在动笔前记录原稿长处，逐事件对照各版本，复核动作表现、美术与时长取舍，交付前找出原稿更好的地方，成片到手后按实际表现再修。带时码的两版可用 `python3 scripts/compare_revisions.py 原稿.txt 新稿.txt 对照.json` 辅助核算。对照表写法见该页末尾，短语命中不能证明画面效果。
 - [美术细节与运镜](references/art-and-camera.md)按景别呈现线条、材质与光色。强动作戏用镜头追越、穿行与节拍错开保留华丽招式。跨段回收区分原物与同类呼应。
 - [从题材出发设计画面与结尾](references/visual-story.md)从原型和媒介找动作，安排反制或回应，用环境、机位和构图体现变化，再按题材选择高潮和结尾。克制的生活流、纪实片、局部转绘都可只用一项。
 - [动作与奇观设计](references/spectacle.md)从小处示范能力，沿用同一规律放大场面，用不同的攻防结果表现性格。变身保留身份，材料转移交代归属。复盘时分开评估原稿、执行与观感。
@@ -37,9 +38,11 @@ video-prompt-director/
 │   ├── continuity.md                          # 跨镜动作、动态空间、道具辨识与遮挡
 │   ├── director-method.md                     # 跨题材可复用的导演方法论
 │   ├── creator-profile.md                     # 创作者默认偏好（可按个人审美自由定制）
+│   ├── revision.md                            # 逐事件改稿复核与成片验收
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
 │   └── regression-case-luban-mozi.md          # 《鲁班 VS 墨子》回归案例（8 条反例 + 4 条正例本质）
 ├── scripts/
+│   ├── compare_revisions.py                   # 对齐两稿事件，检查时长变化与关键短语位置
 │   └── check_prompt.py                        # 确定性校验工具（时间轴 / 字数 / 净稿污染 / 引用检查）
 ├── tests/                                     # 回归审查、多题材净稿样本与验收报告
 ├── LICENSE                                    # MIT License
