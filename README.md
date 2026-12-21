@@ -6,6 +6,8 @@
 
 ## 按素材、影像形式与用途选择写法
 
+设计密集场面时，[人物动作和反制](references/visual-story.md)说明专属手势怎样改变局势，[镜头穿行与特效层次](references/art-and-camera.md)处理地形、景深和遮挡，[动态光影和关键事件用时](references/scene-direction.md)核对光源、视线和时长。固定机位、局部换色和纪实项目按可改范围选用。
+
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
 - [改稿复核](references/revision.md)在动笔前记录原稿长处，逐事件对照各版本，复核动作表现、美术与时长取舍，交付前找出原稿更好的地方，成片到手后按实际表现再修。带时码的两版可用 `python3 scripts/compare_revisions.py 原稿.txt 新稿.txt 对照.json` 辅助核算。对照表写法见该页末尾，短语命中不能证明画面效果。
