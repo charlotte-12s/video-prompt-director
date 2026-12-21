@@ -69,6 +69,28 @@ class PromptChecks(unittest.TestCase):
                 self.assertEqual([r["stats"]["non_whitespace_chars"] for r in rows], [4, 2])
         self.check("00–02秒｜入画\n03–04秒｜收伞", "--duration", "4", "--require-timeline", ok=False)
 
+    def test_visual_timeline_with_audio_cues(self):
+        shots = ("【镜头01｜00:00—00:01.2｜推窗】\n手伸进来。\n"
+                 "【镜头02｜00:01.2—00:03｜窗外】\n雨停\n【音效】\n水声\n=====\n")
+        cues = "【五、音乐与声音统一设计】\n00:00—00:03\n尾声"
+        args = ["--segment-stats", "--duration", "3"]
+        rows = self.check(shots + cues, *args)["timeline"]["segments"]
+        self.assertEqual([(r["line"], r["start"], r["end"]) for r in rows],
+                         [(1, 0, 1.2), (3, 1.2, 3)])
+        self.assertEqual(rows[1]["stats"]["non_whitespace_chars"], len("窗外雨停【音效】水声"))
+        # 合法的声音时间表不能掩盖画面缺口或替代画面。
+        self.check(shots.replace("01.2—", "01.5—") + cues, *args, ok=False)
+        self.check(cues, *args, ok=False)
+
+    def test_numbered_shot_scope(self):
+        cues = "## 配乐时间轴\n0–1秒 2–3秒\n"
+        shot = "【分镜1|0–3秒|进门】"
+        args = ["--duration", "3", "--require-timeline"]
+        self.check(cues + shot, *args)
+        self.check(cues + "【画面时间轴】\n0–3秒 入场", *args)
+        self.check(shot + " 2–3秒 转身", *args, ok=False)
+        self.check(shot + "\n【音效】\n【镜头02｜2–3秒｜退场】", *args, ok=False)
+
     def test_segment_stats(self):
         text = ("全片说明\n【0—1.5秒】：压弯\n\n镜面 朝上\n音效：轻响\n"
                 "00:01.5–00:03\n反射。\n【全片音频要求】\n余音保持")

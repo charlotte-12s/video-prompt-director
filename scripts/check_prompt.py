@@ -68,12 +68,30 @@ POLLUTION_PATTERNS = [
 ]
 
 
+# 只在明确的独立声音时间表里排除时码。镜内【音效】和源片编辑区间保持原义。
+AUDIO_SECTION = re.compile(
+    r"^(?:#{1,6}\s+|【(?=[^】]+】$))(?:[一二三四五六七八九十0-9]+[、.．]\s*)?"
+    r"(?:音乐与声音统一设计|配乐时间轴|声音时间轴|音乐时间轴|BGM时间轴)】?$", re.I
+)
+SHOT_PREFIX = re.compile(r"^(?:#{1,6}\s+)?【?\s*(?:镜头|分镜)\s*\d+\s*[｜|]\s*")
+
+
+def picture_lines(text: str):
+    audio = False
+    for idx, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if AUDIO_SECTION.match(stripped):
+            audio = True
+        elif (SHOT_PREFIX.match(stripped) or
+              re.match(r"^(?:#{1,6}\s+|【)(?:[一二三四五六七八九十0-9]+[、.．]\s*)?(?:画面|镜头|分镜|\d+秒.*分镜)", stripped)):
+            audio = False
+        if stripped and not audio:
+            yield idx, SHOT_PREFIX.sub("", stripped, count=1)
+
+
 def parse_segments(text: str) -> List[Segment]:
     segments: List[Segment] = []
-    for idx, line in enumerate(text.splitlines(), start=1):
-        stripped = line.strip()
-        if not stripped:
-            continue
+    for idx, stripped in picture_lines(text):
         # 优先匹配行首或镜头标记处的时间段，避免正文内部动作跨度误算为分镜时间段
         m_sec = TIME_RANGE_PATTERNS[0].search(stripped)
         if m_sec and m_sec.start() <= 18:
@@ -128,11 +146,14 @@ def add_segment_stats(text: str, timeline: dict) -> None:
         start = seg["line"] - 1
         stop = segments[i + 1]["line"] - 1 if i + 1 < len(segments) else len(lines)
         first = lines[start].partition(seg["raw"])[2].lstrip(" \t】]）：:)|｜")
+        if SHOT_PREFIX.match(lines[start].strip()) and first.endswith("】"):
+            first = first[:-1]
         body = [first]
         for line in lines[start + 1:stop]:
-            if GLOBAL_SECTION.match(line.strip()):
+            if GLOBAL_SECTION.match(line.strip()) or AUDIO_SECTION.match(line.strip()):
                 break
-            body.append(line)
+            if not re.fullmatch(r"={3,}", line.strip()):
+                body.append(line)
         seg["stats"] = {
             "seconds": round(seg["end"] - seg["start"], 6),
             "text_lines": sum(bool(line.strip()) for line in body),
@@ -199,7 +220,7 @@ def check_prompt_file(
             add_segment_stats(text, timeline_info)
 
     if require_timeline and not source_ranges:
-        for n, line in enumerate(text.splitlines(), 1):
+        for n, line in picture_lines(text):
             if sum(len(p.findall(line)) for p in TIME_RANGE_PATTERNS) > 1:
                 errors.append(f"第 {n} 行含多个时间段，请每段独占一行")
     if segments:
