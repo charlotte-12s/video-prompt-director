@@ -9,6 +9,7 @@ video-prompt-director 确定性校验脚本。
 4. Skill 目录内部链接与配置完整性检查（--check-skill）
 5. 可选的编号素材越界、原句缺失与显式时间轴检查
 6. 可选的分段时长、文本行数和非空白字符分布
+7. 按给定单次时长范围，提示逐段独立生成的素材需求
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -71,7 +72,8 @@ POLLUTION_PATTERNS = [
 # 只在明确的独立声音时间表里排除时码。镜内【音效】和源片编辑区间保持原义。
 AUDIO_SECTION = re.compile(
     r"^(?:#{1,6}\s+|【(?=[^】]+】$))(?:[一二三四五六七八九十0-9]+[、.．]\s*)?"
-    r"(?:音乐与声音统一设计|配乐时间轴|声音时间轴|音乐时间轴|BGM时间轴)】?$", re.I
+    r"(?:音乐与声音统一设计|(?:配乐|声音|音乐|BGM|旁白|配音|拟音|字幕)时间轴"
+    r"|(?:配音与逐句台本|原创配乐|拟音与落字|配音|旁白|配乐|拟音|字幕)\s*[·｜|]\s*后配)】?$", re.I
 )
 SHOT_PREFIX = re.compile(r"^(?:#{1,6}\s+)?【?\s*(?:镜头|分镜)\s*\d+\s*[｜|]\s*")
 
@@ -161,6 +163,22 @@ def add_segment_stats(text: str, timeline: dict) -> None:
         }
 
 
+def check_clip_range(segments: List[Segment], bounds: Tuple[float, float], warnings: List[str]) -> dict:
+    """每行假设单独生成一次。短镜仍是有效的剪辑点，不替用户拆段。"""
+    low, high = bounds
+    durations = [round(seg.end - seg.start, 9) for seg in segments]
+    short = [seg.line_no for seg, sec in zip(segments, durations) if sec < low]
+    long = [seg.line_no for seg, sec in zip(segments, durations) if sec > high]
+    for rows, why in [(short, "短于单次下限，可合拍或取段"), (long, "超过单次上限，须另核方案")]:
+        if rows:
+            warnings.append(f"若各段单独生成，{len(rows)} 段{why}（行号 {', '.join(map(str, rows))}）。")
+    return {
+        "min_seconds": low, "max_seconds": high,
+        "short_lines": short, "long_lines": long,
+        "min_footage_seconds": None if long else round(math.fsum(max(low, t) for t in durations), 9),
+    }
+
+
 def check_prompt_file(
     file_path: Path,
     expected_duration: Optional[float],
@@ -173,6 +191,7 @@ def check_prompt_file(
     require_timeline: bool = False,
     source_ranges: bool = False,
     segment_stats: bool = False,
+    clip_range: Optional[Tuple[float, float]] = None,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -211,6 +230,15 @@ def check_prompt_file(
             for s in segments
         ],
     }
+
+    if clip_range is not None:
+        if source_ranges:
+            errors.append("单次生成范围仅适用于完整时间轴")
+        elif (len(clip_range) != 2 or not all(math.isfinite(v) for v in clip_range)
+              or not 0 < clip_range[0] <= clip_range[1]):
+            errors.append("单次生成范围须为两个有限正数，下限不能大于上限")
+        else:
+            require_timeline = True
 
     if segment_stats:
         if source_ranges:
@@ -265,6 +293,9 @@ def check_prompt_file(
             errors.append("要求显式时间轴，未检测到分段。请用 0–2秒：动作，每段独占一行")
         elif expected_duration is not None:
             warnings.append("未在文本行首解析到时间轴分段；若本稿刻意不使用时间轴，请人工核对总时长节奏。")
+
+    if clip_range is not None and not errors:
+        timeline_info["clip_range"] = check_clip_range(segments, clip_range, warnings)
 
     if clean_mode:
         for pattern, reason in POLLUTION_PATTERNS:
@@ -371,6 +402,8 @@ def main() -> int:
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
     parser.add_argument("--segment-stats", action="store_true",
                         help="要求完整时间轴，列出各段时长、非空描述行与非空白字符数")
+    parser.add_argument("--clip-range", type=float, nargs=2, metavar=("MIN", "MAX"),
+                        help="逐段单独生成时的秒数上下限，只提示，不改变剪辑时码")
     parser.add_argument("--assets", type=int, nargs=3, metavar=("IMAGES", "VIDEOS", "AUDIO"),
                         help="检查分类型编号的 @ 素材引用，依次提供图片、视频、音频数量")
     parser.add_argument("--verbatim", action="append", default=[], help="必须逐字保留的片段，可重复")
@@ -378,6 +411,8 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
+    if args.clip_range and (args.source_ranges or args.check_skill):
+        parser.error("--clip-range 仅适用于完整提示词时间轴")
     if args.segment_stats and (args.source_ranges or args.check_skill):
         parser.error("--segment-stats 仅适用于完整提示词时间轴")
 
@@ -399,6 +434,7 @@ def main() -> int:
             require_timeline=args.require_timeline,
             source_ranges=args.source_ranges,
             segment_stats=args.segment_stats,
+            clip_range=tuple(args.clip_range) if args.clip_range else None,
         )
 
     if args.json:
@@ -418,6 +454,11 @@ def main() -> int:
                     f"时间轴：解析到 {tl['segment_count']} 段，范围 {tl['first_start']}s - {tl['last_end']}s"
                     + (f"（{limit_label} {result['expected_duration']}s）" if result["expected_duration"] is not None else "")
                 )
+                if "clip_range" in tl:
+                    info = tl["clip_range"]
+                    print(f"逐段独立生成假设：单次 {info['min_seconds']:g}–{info['max_seconds']:g} 秒，片内剪辑不受此限。")
+                    if info["min_footage_seconds"] is not None:
+                        print(f"每段各取一次至少需 {info['min_footage_seconds']:g} 秒素材，未计档位取整、重试或费用。")
                 if args.segment_stats:
                     print("段落分布（含标题和音效，行数不代表动作或镜头数）")
                     for seg in tl["segments"]:

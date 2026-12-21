@@ -82,6 +82,20 @@ class PromptChecks(unittest.TestCase):
         self.check(shots.replace("01.2—", "01.5—") + cues, *args, ok=False)
         self.check(cues, *args, ok=False)
 
+    def test_postproduction_cues_are_not_pictures(self):
+        tracks = ("【配音与逐句台本 · 后配】\n0.2–1秒 画外音\n"
+                  "## 原创配乐｜后配\n0–4秒 弦乐\n【拟音与落字 · 后配】\n1–2秒 落款\n")
+        args = ["--segment-stats", "--duration", "4", "--clip-range", "2", "5"]
+        text = "0–2秒 来信\n" + tracks + "【画面时间轴】\n2–4秒 回信"
+        tl = self.check(text, *args)["timeline"]
+        self.assertEqual(tl["segment_count"], 2)
+        self.assertEqual(tl["segments"][0]["stats"]["non_whitespace_chars"], 2)
+        self.assertEqual(tl["clip_range"]["min_footage_seconds"], 4)
+        self.check(tracks, *args, ok=False)
+        self.check(text.replace("2–4秒", "3–4秒"), *args, ok=False)
+        for heading in ("【原创配乐 · 后配】", "## 字幕时间轴", "【拟音与落字 · 后配】"):
+            self.check(f"0–2秒 画面\n{heading}\n2–4秒 文字", *args, ok=False)
+
     def test_numbered_shot_scope(self):
         cues = "## 配乐时间轴\n0–1秒 2–3秒\n"
         shot = "【分镜1|0–3秒|进门】"
@@ -139,6 +153,38 @@ class PromptChecks(unittest.TestCase):
             self.check("柜门缓缓开启。\n" + note, "--clean", ok=False)
         self.check("她把写着“选片依据：色彩”的卡片递给同事。", "--clean")
         self.check("选片结论：甲版保留")
+
+    def test_clip_range_preserves_fast_cuts_and_ignores_music(self):
+        text = ("0–0.5秒 瞬切\n0.5–1秒 反应\n1–4秒 回身\n4–10秒 起跑"
+                "\n【配乐时间轴】\n0–10秒 弦乐")
+        result = self.check(text, "--clip-range", "3", "6", "--segment-stats", "--duration", "10")
+        info = result["timeline"]["clip_range"]
+        self.assertEqual(info["short_lines"], [1, 2])
+        self.assertEqual(info["long_lines"], [])
+        self.assertEqual(info["min_footage_seconds"], 15)
+        self.assertEqual(result["timeline"]["last_end"], 10)
+        self.assertEqual(result["timeline"]["segments"][0]["stats"]["seconds"], 0.5)
+        self.assertTrue(result["warnings"])
+        self.assertNotIn("clip_range", self.check(text)["timeline"])
+
+    def test_clip_range_does_not_invent_splits(self):
+        text = "0–0.2秒 起势\n0.2–0.3秒 抬眼\n0.3–8秒 长镜"
+        info = self.check(text, "--clip-range", "0.1", "6")["timeline"]["clip_range"]
+        self.assertEqual(info["short_lines"], [])
+        self.assertEqual(info["long_lines"], [3])
+        self.assertIsNone(info["min_footage_seconds"])
+
+    def test_clip_range_needs_valid_timeline(self):
+        for lo, hi in [("0", "3"), ("2", "1"), ("nan", "5"), ("1", "inf")]:
+            self.check("0–2秒 奔跑", "--clip-range", lo, hi, ok=False)
+        for text in ("没有时码", "0–1秒 近景\n2–4秒 远景"):
+            result = self.check(text, "--clip-range", "3", "3", ok=False)
+            self.assertNotIn("clip_range", result["timeline"])
+        for flag in ("--check-skill", "--source-ranges"):
+            run = subprocess.run([sys.executable, str(CHECKER), str(ROOT), "--clip-range", "3", "6", flag],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn("--clip-range", run.stderr)
 
     def test_clean(self):
         self.check("   ", ok=False)
