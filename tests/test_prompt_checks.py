@@ -206,7 +206,12 @@ class PromptChecks(unittest.TestCase):
         # 4. 单镜字数过载告警（>110 字/秒）
         r_dense = self.check("写实电影画面。" * 40, "--check-risks", "--duration", "2")
         self.assertTrue(any("单镜信息密度过高" in w for w in r_dense["risk_warnings"]))
-        # 5. 正向干净稿件零风险告警
+        # 5. 纯静止长镜/UI空屏反静止漂移告警（3秒以上或UI空屏触发；2秒非UI不误报）
+        r_static_ui = self.check("终端面板正面特写，素灰空白状态窗全程静止，机位纹丝不动。", "--check-risks", "--duration", "5")
+        self.assertTrue(any("纯静止长镜" in w for w in r_static_ui["risk_warnings"]))
+        r_static_short = self.check("木桌上的茶杯完全静止，午后微风吹过帘角。", "--check-risks", "--duration", "2")
+        self.assertFalse(any("纯静止长镜" in w for w in r_static_short["risk_warnings"]))
+        # 6. 正向干净稿件零风险告警
         r_ok = self.check("雨后临港栈道，两人并肩向画右稳步前行，白瓷头壳平视前方。", "--clean", "--duration", "3")
         self.assertEqual(r_ok["risk_warnings"], [])
 

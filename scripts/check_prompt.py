@@ -78,6 +78,12 @@ SUBSECOND_TIMECODE_PATTERN = re.compile(r"(?<![0-9.:])\d+\.\d{2}\s*(?:秒|s\b)",
 OFFSCREEN_LIMB_PATTERN = re.compile(
     r"(?:画外.{0,8}[手腕指脚鞋袖]|画外的.{0,6}[手腕指脚鞋袖])"
 )
+STATIC_DRIFT_PATTERN = re.compile(
+    r"(?:纹丝不动|完全静止|全程静止|始终静止|静止不动|整段机位不动)"
+)
+UI_EMPTY_SCREEN_PATTERN = re.compile(
+    r"(?:空屏|空白屏|状态窗|状态屏|素灰空白|后期贴字|供后期合成|仪表盘|终端面板)"
+)
 
 
 # 只在明确的独立声音时间表里排除时码。镜内【音效】和源片编辑区间保持原义。
@@ -345,6 +351,15 @@ def check_prompt_file(
                 risk_warnings.append(
                     f"单镜信息密度过高（{non_ws_chars} 字 / {expected_duration:g} 秒 ≈ {density:.1f} 字/秒 > 110）：短镜过载易导致动作吞并，建议精简或拆分。"
                 )
+        static_hits = STATIC_DRIFT_PATTERN.findall(pic_text)
+        if static_hits and (
+            (expected_duration is not None and math.isfinite(expected_duration) and expected_duration >= 3.0)
+            or UI_EMPTY_SCREEN_PATTERN.search(pic_text)
+        ):
+            sample = "、".join(dict.fromkeys(static_hits[:4]))
+            risk_warnings.append(
+                f"疑似纯静止长镜（命中 {sample}）：3–5 秒无运动载体易触发视频模型反静止漂移（自行摇镜或塞入无关主体），纯静止 UI/空镜建议优先改本地高清静帧合成，或补充极缓微推/微光呼吸载体。"
+            )
         warnings.extend(risk_warnings)
 
     passed = len(errors) == 0
@@ -442,7 +457,7 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=None, help="完整时间轴目标时长或源片时长（秒）")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
-    parser.add_argument("--check-risks", action="store_true", help="单独启用四类实拍高危风险告警（否定词/两位小数秒/画外肢体/短镜过载）")
+    parser.add_argument("--check-risks", action="store_true", help="单独启用五类实拍高危风险告警（否定词/两位小数秒/画外肢体/短镜过载/纯静止反漂移）")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
