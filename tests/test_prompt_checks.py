@@ -191,6 +191,25 @@ class PromptChecks(unittest.TestCase):
         self.check("原稿证据：一句话", "--clean", ok=False)
         self.check("雨后初晴", "--max-chars", "3", ok=False)
 
+    def test_execution_risk_warnings(self):
+        # 1. 高频否定词告警
+        r_neg = self.check("瓷面无五官，暗窗不发光，袖内无红针，手指不回握。", "--check-risks")
+        self.assertTrue(any("高频否定词" in w for w in r_neg["risk_warnings"]))
+        # 2. 两位小数秒伪精确卡点告警（但起止区间 0.00–1.50秒 不误报）
+        r_sub = self.check("2.95秒笔尖停稳，3.15秒触纸，0.31秒一格。", "--check-risks")
+        self.assertTrue(any("两位小数秒" in w for w in r_sub["risk_warnings"]))
+        r_range = self.check("0.00–1.50秒 起步\n1.50–3.00秒 停稳", "--check-risks", "--duration", "3")
+        self.assertFalse(any("两位小数秒" in w for w in r_range["risk_warnings"]))
+        # 3. 画外肢体动作告警
+        r_off = self.check("她画外的左食指悄然松劲，脸仍低垂。", "--check-risks")
+        self.assertTrue(any("画外肢体" in w for w in r_off["risk_warnings"]))
+        # 4. 单镜字数过载告警（>110 字/秒）
+        r_dense = self.check("写实电影画面。" * 40, "--check-risks", "--duration", "2")
+        self.assertTrue(any("单镜信息密度过高" in w for w in r_dense["risk_warnings"]))
+        # 5. 正向干净稿件零风险告警
+        r_ok = self.check("雨后临港栈道，两人并肩向画右稳步前行，白瓷头壳平视前方。", "--clean", "--duration", "3")
+        self.assertEqual(r_ok["risk_warnings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

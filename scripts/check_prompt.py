@@ -68,6 +68,17 @@ POLLUTION_PATTERNS = [
     (r"(?:保证爆款|确保爆款|保证高赞|100%\s*生成成功|确保一次成功)", "越界声明：不得承诺爆款或生成成功率"),
 ]
 
+# 实拍高危风险预警（仅产生 [WARN]，不阻断合法稿件）：
+NEGATIVE_CUE_PATTERN = re.compile(
+    r"(?:不[要再得能会是许用让动停离变转回移遮跨显换滑倒留加提甩追跟迎接重复压看笑]"
+    r"|未[露触再回头举]|无[五官字墨光声笑红针字幕水印配乐对白盖袋表领带说话口型触发遮挡]"
+    r"|没有|别让|没[折有]|禁[止用])"
+)
+SUBSECOND_TIMECODE_PATTERN = re.compile(r"(?<![0-9.:])\d+\.\d{2}\s*(?:秒|s\b)", re.I)
+OFFSCREEN_LIMB_PATTERN = re.compile(
+    r"(?:画外.{0,8}[手腕指脚鞋袖]|画外的.{0,6}[手腕指脚鞋袖])"
+)
+
 
 # 只在明确的独立声音时间表里排除时码。镜内【音效】和源片编辑区间保持原义。
 AUDIO_SECTION = re.compile(
@@ -192,6 +203,7 @@ def check_prompt_file(
     source_ranges: bool = False,
     segment_stats: bool = False,
     clip_range: Optional[Tuple[float, float]] = None,
+    check_risks: bool = False,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -303,6 +315,38 @@ def check_prompt_file(
                 snippet = m.group(0).replace("\n", " ").strip()
                 errors.append(f"净稿污染检查未通过（{reason}）：命中 `{snippet}`")
 
+    risk_warnings: List[str] = []
+    if clean_mode or check_risks:
+        pic_text = "\n".join(line for _, line in picture_lines(text))
+        neg_hits = NEGATIVE_CUE_PATTERN.findall(pic_text)
+        if len(neg_hits) >= 3:
+            sample = "、".join(dict.fromkeys(neg_hits[:6]))
+            risk_warnings.append(
+                f"高频否定词堆叠（共 {len(neg_hits)} 处，如 {sample}）：无负向栏模型易反向激活，建议改写为正向可见状态。"
+            )
+        # 剔除合法的起止时间段后再检出正文内两位小数秒伪精确卡点
+        pic_no_ranges = SOURCE_RANGE.sub("", pic_text)
+        subsec_hits = SUBSECOND_TIMECODE_PATTERN.findall(pic_no_ranges)
+        if subsec_hits:
+            sample = "、".join(dict.fromkeys(subsec_hits[:5]))
+            risk_warnings.append(
+                f"正文含两位小数秒卡点（{sample}）：视频模型无秒表级执行能力，建议改为自然因果节拍或交后期对齐。"
+            )
+        off_hits = OFFSCREEN_LIMB_PATTERN.findall(pic_text)
+        if off_hits:
+            sample = "、".join(dict.fromkeys(off_hits[:4]))
+            risk_warnings.append(
+                f"命中画外肢体动作描述（{sample}）：中近景易诱发模型将画外手臂强行抬入画面穿帮，请核对首帧景别。"
+            )
+        if (expected_duration is not None and math.isfinite(expected_duration)
+                and expected_duration > 0 and not segments and not source_ranges):
+            density = non_ws_chars / expected_duration
+            if density > 110.0:
+                risk_warnings.append(
+                    f"单镜信息密度过高（{non_ws_chars} 字 / {expected_duration:g} 秒 ≈ {density:.1f} 字/秒 > 110）：短镜过载易导致动作吞并，建议精简或拆分。"
+                )
+        warnings.extend(risk_warnings)
+
     passed = len(errors) == 0
     result = {
         "file": str(file_path),
@@ -315,6 +359,7 @@ def check_prompt_file(
         "timeline": timeline_info,
         "errors": errors,
         "warnings": warnings,
+        "risk_warnings": risk_warnings,
         "note": "本脚本仅执行确定性格式、时间轴、字符数与净稿污染检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
     }
     return passed, result
@@ -396,7 +441,8 @@ def main() -> int:
     parser.add_argument("target", help="提示词文件路径，或在配合 --check-skill 时为 Skill 目录路径")
     parser.add_argument("--duration", type=float, default=None, help="完整时间轴目标时长或源片时长（秒）")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
-    parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染与越界声明检查")
+    parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
+    parser.add_argument("--check-risks", action="store_true", help="单独启用四类实拍高危风险告警（否定词/两位小数秒/画外肢体/短镜过载）")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
@@ -435,6 +481,7 @@ def main() -> int:
             source_ranges=args.source_ranges,
             segment_stats=args.segment_stats,
             clip_range=tuple(args.clip_range) if args.clip_range else None,
+            check_risks=args.check_risks,
         )
 
     if args.json:
