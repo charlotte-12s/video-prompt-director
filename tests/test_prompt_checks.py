@@ -111,9 +111,11 @@ class PromptChecks(unittest.TestCase):
         self.assertNotIn("stats", self.check(text)["timeline"]["segments"][0])
         rows = self.check(text, "--segment-stats", "--duration", "3")["timeline"]["segments"]
         self.assertEqual(rows[0]["stats"], {"seconds": 1.5, "text_lines": 3,
-                                            "non_whitespace_chars": len("压弯镜面朝上音效：轻响")})
+                                            "non_whitespace_chars": len("压弯镜面朝上音效：轻响"),
+                                            "chars_per_second": 7.3})
         self.assertEqual(rows[1]["stats"], {"seconds": 1.5, "text_lines": 1,
-                                            "non_whitespace_chars": 3})
+                                            "non_whitespace_chars": 3,
+                                            "chars_per_second": 2.0})
 
     def test_segment_scope(self):
         text = "0–3秒\n【全片主角】她回头。\n【音效】\n铃声。\n【最终质量】\n不入分镜"
@@ -203,9 +205,15 @@ class PromptChecks(unittest.TestCase):
         # 3. 画外肢体动作告警
         r_off = self.check("她画外的左食指悄然松劲，脸仍低垂。", "--check-risks")
         self.assertTrue(any("画外肢体" in w for w in r_off["risk_warnings"]))
-        # 4. 单镜字数过载告警（>110 字/秒）
+        # 4. 单镜及分段字数过载告警（>110 字/秒）
         r_dense = self.check("写实电影画面。" * 40, "--check-risks", "--duration", "2")
         self.assertTrue(any("单镜信息密度过高" in w for w in r_dense["risk_warnings"]))
+        r_seg_dense = self.check(
+            "0–1秒｜" + ("高速动作细节。" * 20) + "\n1–3秒｜镜头缓推收束。",
+            "--check-risks", "--segment-stats", "--duration", "3",
+        )
+        self.assertTrue(any("部分分段信息密度偏高" in w for w in r_seg_dense["risk_warnings"]))
+        self.assertGreater(r_seg_dense["timeline"]["segments"][0]["stats"]["chars_per_second"], 110.0)
         # 5. 纯静止长镜/UI空屏反静止漂移告警（3秒以上或UI空屏触发；2秒非UI不误报）
         r_static_ui = self.check("终端面板正面特写，素灰空白状态窗全程静止，机位纹丝不动。", "--check-risks", "--duration", "5")
         self.assertTrue(any("纯静止长镜" in w for w in r_static_ui["risk_warnings"]))

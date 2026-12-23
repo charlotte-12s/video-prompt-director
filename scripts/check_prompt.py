@@ -173,10 +173,13 @@ def add_segment_stats(text: str, timeline: dict) -> None:
                 break
             if not re.fullmatch(r"={3,}", line.strip()):
                 body.append(line)
+        sec = round(seg["end"] - seg["start"], 6)
+        chars = len(re.sub(r"\s+", "", "".join(body)))
         seg["stats"] = {
-            "seconds": round(seg["end"] - seg["start"], 6),
+            "seconds": sec,
             "text_lines": sum(bool(line.strip()) for line in body),
-            "non_whitespace_chars": len(re.sub(r"\s+", "", "".join(body))),
+            "non_whitespace_chars": chars,
+            "chars_per_second": round(chars / sec, 1) if sec > 0 else None,
         }
 
 
@@ -350,6 +353,23 @@ def check_prompt_file(
             if density > 110.0:
                 risk_warnings.append(
                     f"单镜信息密度过高（{non_ws_chars} 字 / {expected_duration:g} 秒 ≈ {density:.1f} 字/秒 > 110）：短镜过载易导致动作吞并，建议精简或拆分。"
+                )
+        elif segments and not source_ranges:
+            if not segment_stats:
+                add_segment_stats(text, timeline_info)
+            dense_segs = [
+                f"第{seg['line']}行≈{seg['stats']['chars_per_second']:.1f}字/秒"
+                for seg in timeline_info["segments"]
+                if seg.get("stats", {}).get("chars_per_second") is not None
+                and seg["stats"]["chars_per_second"] > 110.0
+            ]
+            if not segment_stats:
+                for seg in timeline_info["segments"]:
+                    seg.pop("stats", None)
+            if dense_segs:
+                sample = "、".join(dense_segs[:5])
+                risk_warnings.append(
+                    f"部分分段信息密度偏高（> 110 字/秒，如 {sample}）：单段过密易导致模型自动跳拍省略过渡细节，建议精简或放宽时长。"
                 )
         static_hits = STATIC_DRIFT_PATTERN.findall(pic_text)
         if static_hits and (
@@ -525,8 +545,9 @@ def main() -> int:
                     print("段落分布（含标题和音效，行数不代表动作或镜头数）")
                     for seg in tl["segments"]:
                         stat = seg["stats"]
+                        cps = f" ≈ {stat['chars_per_second']:.1f}字/秒" if stat.get("chars_per_second") is not None else ""
                         print(f"  第{seg['line']}行 {seg['raw']} | {stat['seconds']:g}秒 | "
-                              f"{stat['text_lines']}行 | {stat['non_whitespace_chars']}个非空白字符")
+                              f"{stat['text_lines']}行 | {stat['non_whitespace_chars']}个非空白字符{cps}")
             else:
                 print("时间轴：未检测到行首时间分段")
         else:
