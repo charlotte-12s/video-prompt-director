@@ -1,7 +1,7 @@
 ---
 name: video-prompt-director
 description: >-
-  编写、优化、精简和审查中文视频提示词，设计原创美术、人物造型、动作与情感张力、运镜和声画节奏。复核长段直出的多人对白、群像连续性与情感回收。处理画风雷同、短镜过载、运动发飘、打斗无力与跨镜衔接。支持文生、图生、首尾帧、多参考、转绘、续写、局部编辑、音频驱动、循环及成片对照。不用于普通视频摘要或直接调用生成接口。
+  编写、优化、精简和审查中文视频提示词，设计原创美术、人物造型、动作与情感张力、运镜和声画节奏。复核长段直出的多人对白、群像连续性与情感回收。整理角色与场景资产，核对多图绑定、形态和跨镜一致性。处理画风雷同、短镜过载、运动发飘、打斗无力与跨镜衔接。支持文生、图生、首尾帧、多参考、转绘、续写、局部编辑、音频驱动、循环及成片对照。不用于普通视频摘要或直接调用生成接口。
 ---
 
 # 视频提示词导演
@@ -23,6 +23,7 @@ description: >-
 - **张力与节奏**跨题材按[张力与爆发](references/visual-tension.md)开篇区分画面强度与观众牵挂。强动作再读姿态、受力和运镜。体育先查[专项运动](references/sports-direction.md)的支点、球路、规则和机会。设计整场动作或连招雷同时选[动作节奏范例](references/action-rhythms.md)里最相近的一例。运动风产品、普通运镜无需套用。
 - **美术与表演**新作定调、画风雷同或需要惊艳感时先看[原创美术](references/style-direction.md)第 1 节。已锁风格按后文推导动法与迁移范围。真人、二维、三维、定格、合成与不同题材组合见[影像形式与题材](references/visual-language.md)，科幻见第三节。人物参考图不决定媒介。
 - **创意与剧情**按[人物、场面与结尾](references/visual-story.md)从习惯或工具发展专属行为、反制、递进与回收。能力对决、变身、巨物或材料变化见[动作与奇观](references/spectacle.md)。只在相关历史回归任务读[鲁班与墨子案例](references/regression-case-luban-mozi.md)。
+- **角色资产、跨段复用与参考图分工**按[多镜头资产与人物一致性](references/asset-continuity.md)分清固定项、可变项和切换边界。需要复用清单时用 `python3 scripts/check_assets.py 项目/manifest.json` 查图序、来源、形态与文件。
 - **多参考串脸、场景多物或特效变实体**，以及比较多次回片时，按[人物、场景与特效复核](references/visual-drift.md)检查最早偏离。先逐项判断上一版可继承的部分，再决定用哪些图。已知时序与不应出现的原文可用[分段校验](references/story-check.md)辅助，画面和原声另验。
 - **多人叙事与长段直出**按[声音与表演第 3 节](references/input-modes.md)连读换话处，按[群像第 6 节](references/continuity.md)核对关键时刻的名单。前后呼应看[结尾第 8 节](references/visual-story.md)，落点拥挤看[场面第 9 节](references/scene-direction.md)。可灵长段样片实测见[贺岁短片复盘](references/long-take-review.md)。
 
