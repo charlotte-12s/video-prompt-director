@@ -10,6 +10,7 @@ video-prompt-director 确定性校验脚本。
 5. 可选的编号素材越界、原句缺失与显式时间轴检查
 6. 可选的分段时长、文本行数和非空白字符分布
 7. 按给定单次时长范围，提示逐段独立生成的素材需求
+8. 按独立核对表检查引号对白、发声提示与指定段落的原文
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -153,8 +154,104 @@ def source_segments(text: str, errors: List[str]) -> List[Segment]:
 
 # 独占一行的全局章节标题结束当前分镜。段内的【音效】等小标题仍计入。
 GLOBAL_SECTION = re.compile(
-    r"^(?:#{1,6}\s+|【(?=[^】]+】$))(?:全片|全局|最终生成|最终质量|负面|附录|片尾说明)"
+    r"^(?:#{1,6}\s+|【(?=[^】]+】$))(?:全片|全局|最终生成|最终质量|负面|附录|片尾说明|声画收束(?=】?$))"
 )
+
+
+def segment_lines(lines, segments, index):
+    """Shared boundaries for density, dialogue, and event checks."""
+    start = segments[index]["line"] - 1
+    stop = segments[index + 1]["line"] - 1 if index + 1 < len(segments) else len(lines)
+    for pos in range(start, stop):
+        line = lines[pos]
+        if GLOBAL_SECTION.match(line.strip()) or AUDIO_SECTION.match(line.strip()):
+            break
+        yield pos + 1, line
+
+
+DIALOGUE = re.compile(r'“([^“”\n]*)”')
+
+
+def check_story(text, segments, path, errors, warnings):
+    """Check literal cues supplied independently of the draft. Never infer speakers."""
+    try:
+        spec = json.loads(Path(path).expanduser().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        errors.append(f"无法读取剧情核对表 {path}：{exc}")
+        return
+    if not isinstance(spec, dict) or not spec or set(spec) - {"dialogue", "events"}:
+        errors.append("剧情核对表须包含 dialogue 或 events，不接受未知字段")
+        return
+    lines = text.splitlines()
+    groups = [list(segment_lines(lines, segments, i)) for i in range(len(segments))]
+    if not groups:
+        groups = [list(enumerate(lines, 1))]
+
+    def literal(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def valid_segment(n):
+        return type(n) is int and 1 <= n <= len(segments)
+
+    events = spec.get("events", [])
+    if not isinstance(events, list) or ("events" in spec and not events):
+        errors.append("events 须为非空数组")
+        return
+    for i, event in enumerate(events, 1):
+        if (not isinstance(event, dict) or set(event) != {"segment", "name", "require"}
+                or not valid_segment(event["segment"]) or not literal(event["name"])
+                or not isinstance(event["require"], list) or not event["require"]
+                or not all(map(literal, event["require"]))):
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require")
+            continue
+        n = event["segment"]
+        body = "\n".join(DIALOGUE.sub(" ", line) for _, line in groups[n - 1])
+        missing = [term for term in event["require"] if term not in body]
+        if missing:
+            errors.append(f"第{n}段「{event['name']}」未找到指定文字：{'、'.join(missing)}，请核对漏项或改写")
+
+    if "dialogue" not in spec:
+        return
+    expected = spec["dialogue"]
+    if not isinstance(expected, list):
+        errors.append("dialogue 须为按发声顺序排列的数组")
+        return
+    for i, item in enumerate(expected, 1):
+        if (not isinstance(item, dict) or set(item) - {"text", "cue", "segment"}
+                or not literal(item.get("text")) or ("cue" in item and not literal(item["cue"]))
+                or ("segment" in item and not valid_segment(item["segment"]))):
+            errors.append(f"台本第{i}句请检查 text、可选的 cue 和有效段号 segment")
+            return
+    actual = []
+    for n, group in enumerate(groups, 1):
+        for line_no, line in group:
+            if any(q in DIALOGUE.sub("", line) for q in "“”"):
+                errors.append(f"第{line_no}行对白引号未配对或跨行，请人工核对")
+            for match in DIALOGUE.finditer(line):
+                prefix = line[:match.start()].rstrip().rstrip("：:").rstrip()
+                actual.append((match[1], prefix, n, line_no))
+    if len(actual) != len(expected):
+        errors.append(f"对白条数不符，台本{len(expected)}句，稿中{len(actual)}句")
+    # Align by text first so one extra line does not invalidate every subsequent cue.
+    from difflib import SequenceMatcher
+    matcher = SequenceMatcher(None, [x["text"] for x in expected],
+                              [x[0] for x in actual], autojunk=False)
+    for tag, a, b, c, d in matcher.get_opcodes():
+        if tag != "equal":
+            for i in range(a, b):
+                errors.append(f"台本第{i+1}句缺失、改写或移位：“{expected[i]['text']}”")
+            for spoken, _, _, line_no in actual[c:d]:
+                errors.append(f"第{line_no}行额外、重复或移位的对白：“{spoken}”")
+            continue
+        for i, (spoken, prefix, n, line_no) in enumerate(actual[c:d], a):
+            item = expected[i]
+            label = f"第{line_no}行台本第{i+1}句“{spoken}”"
+            if "segment" in item and n != item["segment"]:
+                errors.append(f"{label}落在第{n}段，预期第{item['segment']}段")
+            if "cue" not in item:
+                warnings.append(f"{label}未指定 cue，说话人需人工核对")
+            elif not prefix.endswith(item["cue"]):
+                errors.append(f"{label}说话提示与约定「{item['cue']}」不符，请核对归属或改写")
 
 
 def add_segment_stats(text: str, timeline: dict) -> None:
@@ -163,15 +260,12 @@ def add_segment_stats(text: str, timeline: dict) -> None:
     segments = timeline["segments"]
     for i, seg in enumerate(segments):
         start = seg["line"] - 1
-        stop = segments[i + 1]["line"] - 1 if i + 1 < len(segments) else len(lines)
         first = lines[start].partition(seg["raw"])[2].lstrip(" \t】]）：:)|｜")
         if SHOT_PREFIX.match(lines[start].strip()) and first.endswith("】"):
             first = first[:-1]
         body = [first]
-        for line in lines[start + 1:stop]:
-            if GLOBAL_SECTION.match(line.strip()) or AUDIO_SECTION.match(line.strip()):
-                break
-            if not re.fullmatch(r"={3,}", line.strip()):
+        for number, line in segment_lines(lines, segments, i):
+            if number != start + 1 and not re.fullmatch(r"={3,}", line.strip()):
                 body.append(line)
         sec = round(seg["end"] - seg["start"], 6)
         chars = len(re.sub(r"\s+", "", "".join(body)))
@@ -213,6 +307,7 @@ def check_prompt_file(
     segment_stats: bool = False,
     clip_range: Optional[Tuple[float, float]] = None,
     check_risks: bool = False,
+    story_check: Optional[Path] = None,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
     total_chars = len(text)
@@ -251,6 +346,12 @@ def check_prompt_file(
             for s in segments
         ],
     }
+
+    if story_check is not None:
+        if source_ranges:
+            errors.append("剧情核对表不适用于源片编辑区间")
+        else:
+            check_story(text, timeline_info["segments"], story_check, errors, warnings)
 
     if clip_range is not None:
         if source_ranges:
@@ -395,7 +496,7 @@ def check_prompt_file(
         "errors": errors,
         "warnings": warnings,
         "risk_warnings": risk_warnings,
-        "note": "本脚本仅执行确定性格式、时间轴、字符数与净稿污染检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
+        "note": "本脚本仅执行文本与时间轴检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
     }
     return passed, result
 
@@ -488,10 +589,14 @@ def main() -> int:
     parser.add_argument("--assets", type=int, nargs=3, metavar=("IMAGES", "VIDEOS", "AUDIO"),
                         help="检查分类型编号的 @ 素材引用，依次提供图片、视频、音频数量")
     parser.add_argument("--verbatim", action="append", default=[], help="必须逐字保留的片段，可重复")
+    parser.add_argument("--story-check", type=Path, metavar="JSON",
+                        help="按独立 JSON 核对中文双引号台词、引号前发声提示及指定段落的必含文字")
     parser.add_argument("--check-skill", action="store_true", help="检查 Skill 目录结构与相对引用完整性")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
+    if args.story_check and (args.check_skill or args.source_ranges):
+        parser.error("--story-check 仅适用于提示词正文")
     if args.clip_range and (args.source_ranges or args.check_skill):
         parser.error("--clip-range 仅适用于完整提示词时间轴")
     if args.segment_stats and (args.source_ranges or args.check_skill):
@@ -517,6 +622,7 @@ def main() -> int:
             segment_stats=args.segment_stats,
             clip_range=tuple(args.clip_range) if args.clip_range else None,
             check_risks=args.check_risks,
+            story_check=args.story_check,
         )
 
     if args.json:

@@ -1,7 +1,7 @@
 ---
 name: video-prompt-director
 description: >-
-  编写、优化、精简和审查中文视频提示词，设计原创美术、人物造型、动作与情感张力、运镜和声画节奏。处理画风雷同、短镜过载、运动发飘、打斗无力与跨镜衔接。支持文生、图生、首尾帧、多参考、转绘、续写、局部编辑、音频驱动、循环及成片对照。不用于普通视频摘要或直接调用生成接口。
+  编写、优化、精简和审查中文视频提示词，设计原创美术、人物造型、动作与情感张力、运镜和声画节奏。复核长段直出的多人对白、群像连续性与情感回收。处理画风雷同、短镜过载、运动发飘、打斗无力与跨镜衔接。支持文生、图生、首尾帧、多参考、转绘、续写、局部编辑、音频驱动、循环及成片对照。不用于普通视频摘要或直接调用生成接口。
 ---
 
 # 视频提示词导演
@@ -23,6 +23,7 @@ description: >-
 - **张力与节奏**跨题材按[张力与爆发](references/visual-tension.md)开篇区分画面强度与观众牵挂。强动作再读姿态、受力和运镜。体育先查[专项运动](references/sports-direction.md)的支点、球路、规则和机会。设计整场动作或连招雷同时选[动作节奏范例](references/action-rhythms.md)里最相近的一例。运动风产品、普通运镜无需套用。
 - **美术与表演**新作定调、画风雷同或需要惊艳感时先看[原创美术](references/style-direction.md)第 1 节。已锁风格按后文推导动法与迁移范围。真人、二维、三维、定格、合成与不同题材组合见[影像形式与题材](references/visual-language.md)，科幻见第三节。人物参考图不决定媒介。
 - **创意与剧情**按[人物、场面与结尾](references/visual-story.md)从习惯或工具发展专属行为、反制、递进与回收。能力对决、变身、巨物或材料变化见[动作与奇观](references/spectacle.md)。只在相关历史回归任务读[鲁班与墨子案例](references/regression-case-luban-mozi.md)。
+- **多人叙事与长段直出**按[声音与表演第 3 节](references/input-modes.md)连读换话处，按[群像第 6 节](references/continuity.md)核对关键时刻的名单。前后呼应看[结尾第 8 节](references/visual-story.md)，落点拥挤看[场面第 9 节](references/scene-direction.md)。可灵长段样片实测见[贺岁短片复盘](references/long-take-review.md)。
 
 ## 七步工作流
 
@@ -34,4 +35,4 @@ description: >-
 4. **组织观看顺序。** 按[美术细节与运镜](references/art-and-camera.md)第 2–3 节确定跟谁、何时转移视线、画面停在哪个结果。让形态、光影和特效显出动作的方向与力道。固定机位用画内变化。
 5. **检查动作和反应。** 谁先感知变化，哪处身体、材料或环境先响应，如何影响下一拍？按[导演方法](references/director-method.md)第 3–4 节查接触、支撑与伏笔，[跨镜连续性](references/continuity.md)查画外时间、遮挡与道具身份。声音按输入指南第 3 节核对逐字台词、声源与反应时机。
 6. **在实际入口复查。** 单读提交稿和可用素材。张力不足查张力指南第 6 节，复杂直出查输入指南第 7 节，试制与预算查复盘模板第 3 节。按[改稿复核第 5 节](references/revision.md)修可定位的损失，只剩待实测问题就停笔。
-7. **按需校验。** 在技能目录运行 `python3 scripts/check_prompt.py 稿.txt --clean`（`--clean` 同时检查净稿污染与五类实拍高危告警：高频否定词、两位小数秒伪精确卡点、画外肢体动作、单镜字数过载与纯静止反漂移；也可单用 `--check-risks`）。可组合 `--duration 秒数`、`--max-chars 上限`、`--assets 图数 视频数 音频数`（各类从 1 编号）、重复的 `--verbatim "原句"`。完整显式时间轴每段另起一行如“00–02秒｜开场”，用 `--require-timeline --segment-stats`，独立声轨另核解析范围。已知单次生成范围时可加 `--clip-range 最短秒数 最长秒数`，仅提示逐段单独生成的限制。源片区间用 `--source-ranges`，此时 duration 指源片长度。多处移时按改稿复核末节整理临时对照表，运行 `python3 scripts/compare_revisions.py 原稿.txt 新稿.txt 对照.json`。脚本不能判断演技、运动或画面质量。
+7. **按需校验。** 在技能目录运行 `python3 scripts/check_prompt.py 稿.txt --clean`（`--clean` 同时检查净稿污染与五类实拍高危告警：高频否定词、两位小数秒伪精确卡点、画外肢体动作、单镜字数过载与纯静止反漂移；也可单用 `--check-risks`）。可组合 `--duration 秒数`、`--max-chars 上限`、`--assets 图数 视频数 音频数`（各类从 1 编号）、重复的 `--verbatim "原句"`。完整显式时间轴每段另起一行如“00–02秒｜开场”，用 `--require-timeline --segment-stats`，独立声轨另核解析范围。已知单次生成范围时可加 `--clip-range 最短秒数 最长秒数`，仅提示逐段单独生成的限制。源片区间用 `--source-ranges`，此时 duration 指源片长度。多处移时按改稿复核末节整理临时对照表，运行 `python3 scripts/compare_revisions.py 原稿.txt 新稿.txt 对照.json`。锁定对白或指定段落的人物、动作时，可按[逐句和分段校验](references/story-check.md)加 `--story-check 核对表.json`。脚本核对文字，成片另验。
