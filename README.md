@@ -42,6 +42,8 @@ video-prompt-director/
 │   ├── scene-direction.md                     # 视觉焦点、人物动作、光色与声画节奏
 │   ├── art-and-camera.md                      # 画面细节、镜头路线、密集动作和道具回收
 │   ├── sports-direction.md                    # 体育动作、球路、竞速、动态材质与原速复查
+│   ├── fight-direction.md                     # 攻防、招式机制、动作张力与原速验收
+│   ├── take-check.md                          # 人工标记格式与核算示例
 │   ├── action-rhythms.md                      # 近战、追逐、竞赛等整段节奏示例
 │   ├── visual-tension.md                      # 画面张力、动作爆发与专项复查
 │   ├── spectacle.md                           # 视觉风格、能力运用、攻防结果、材料转化
@@ -52,6 +54,7 @@ video-prompt-director/
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
 │   └── regression-case-luban-mozi.md          # 《鲁班 VS 墨子》回归案例（8 条反例 + 4 条正例本质）
 ├── scripts/
+│   ├── check_take.py                          # 核算成片的事件顺序、时长与声画偏移
 │   ├── compare_revisions.py                   # 对齐两稿事件，检查时长变化与关键短语位置
 │   └── check_prompt.py                        # 确定性校验工具（时间轴 / 字数 / 净稿污染 / 引用检查）
 ├── tests/                                     # 回归审查、多题材净稿样本与验收报告
@@ -105,6 +108,12 @@ git -C ~/.codex/skills/video-prompt-director pull --ff-only
   > 请使用 `$video-prompt-director`，对照旧稿和生成视频复盘，保留已成功段落，只修订遮挡和高潮失衡问题，并给出最小对照测试方案。
 - **多版本选片**
   > 三版素材长短不同，按开门、看到来人、松开把手这几个动作对齐。选最能看出她认出了对方的一版，用各版自己的时间点说明。只改选中版第一次出错的那一拍，保留台词和结尾。
+
+## 设计打戏与复核成片
+
+按[攻防设计与还原验收](references/fight-direction.md)检查视线、支点、速度变化、受击后的分离和特效归属。先用原速看懂谁做了什么，再用逐帧和原声确认。提示词通过文字检查，仍需单独验收成片。
+
+已有人工标记时，参照[成片标记核算](references/take-check.md)使用 `scripts/check_take.py`。附带虚构样例。真实项目的标注、复盘和素材请放在技能仓库外，防止随技能同步。
 
 ## 确定性校验脚本用法
 
