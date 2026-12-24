@@ -179,8 +179,8 @@ def check_story(text, segments, path, errors, warnings):
     except (OSError, ValueError) as exc:
         errors.append(f"无法读取剧情核对表 {path}：{exc}")
         return
-    if not isinstance(spec, dict) or not spec or set(spec) - {"dialogue", "events"}:
-        errors.append("剧情核对表须包含 dialogue 或 events，不接受未知字段")
+    if not isinstance(spec, dict) or not spec or set(spec) - {"dialogue", "events", "preamble"}:
+        errors.append("剧情核对表须包含 dialogue、events 或 preamble，不接受未知字段")
         return
     lines = text.splitlines()
     groups = [list(segment_lines(lines, segments, i)) for i in range(len(segments))]
@@ -193,22 +193,55 @@ def check_story(text, segments, path, errors, warnings):
     def valid_segment(n):
         return type(n) is int and 1 <= n <= len(segments)
 
+    def terms(value):
+        return isinstance(value, list) and bool(value) and all(map(literal, value))
+
+    def check_visible(label, pairs, rules):
+        # Plain text only. A negation or a title is still a literal mention.
+        clean = [(no, DIALOGUE.sub(" ", line)) for no, line in pairs]
+        body = "\n".join(line for _, line in clean)
+        missing = [word for word in rules.get("require", []) if word not in body]
+        if missing:
+            errors.append(f"{label}未找到指定文字：{'、'.join(missing)}，请核对漏项或改写")
+        for word in rules.get("exclude", []):
+            if word in body:
+                no = clean[body[:body.index(word)].count("\n")][0]
+                errors.append(f"{label}第{no}行出现约定排除的原文「{word}」，请核实语境")
+        # First mentions, not any subsequence. A premature result cannot be
+        # hidden by repeating that result later in the shot.
+        last_end = 0
+        for word in rules.get("order", []):
+            pos = body.find(word)
+            if pos < 0:
+                errors.append(f"{label}顺序项缺失「{word}」")
+            elif pos < last_end:
+                errors.append(f"{label}首次出现顺序不符或短语重叠「{word}」")
+            if pos >= 0:
+                last_end = max(last_end, pos + len(word))
+
+    if "preamble" in spec:
+        pre = spec["preamble"]
+        if (not segments or not isinstance(pre, dict) or not pre
+                or set(pre) - {"require", "exclude"} or not all(map(terms, pre.values()))):
+            errors.append("preamble 需要显式时间轴与非空的 require 或 exclude 原文列表")
+        else:
+            check_visible("全局说明", list(enumerate(lines[:segments[0]["line"]-1], 1)), pre)
+
     events = spec.get("events", [])
     if not isinstance(events, list) or ("events" in spec and not events):
         errors.append("events 须为非空数组")
         return
     for i, event in enumerate(events, 1):
-        if (not isinstance(event, dict) or set(event) != {"segment", "name", "require"}
+        if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
+                or set(event) - {"segment", "name", "require", "exclude", "order"}
                 or not valid_segment(event["segment"]) or not literal(event["name"])
-                or not isinstance(event["require"], list) or not event["require"]
-                or not all(map(literal, event["require"]))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require")
+                or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
+                or ("order" in event and (len(event["order"]) < 2
+                    or len(set(event["order"])) != len(event["order"])))):
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude，order 至少两项且不重复")
             continue
         n = event["segment"]
-        body = "\n".join(DIALOGUE.sub(" ", line) for _, line in groups[n - 1])
-        missing = [term for term in event["require"] if term not in body]
-        if missing:
-            errors.append(f"第{n}段「{event['name']}」未找到指定文字：{'、'.join(missing)}，请核对漏项或改写")
+        check_visible(f"第{n}段「{event['name']}」", groups[n-1], event)
 
     if "dialogue" not in spec:
         return
