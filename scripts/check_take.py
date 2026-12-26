@@ -5,6 +5,7 @@ import json
 from fractions import Fraction
 from pathlib import Path
 import sys
+import unicodedata
 
 
 def require(ok, message):
@@ -14,6 +15,21 @@ def require(ok, message):
 
 def label(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def kana(value):
+    """Compare manually transcribed readings, retaining small kana and long vowels."""
+    require(label(value), '读音须为非空假名')
+    out = []
+    for c in unicodedata.normalize('NFKC', value):
+        if c.isspace() or c == '・':
+            continue
+        if 'ァ' <= c <= 'ヶ':
+            c = chr(ord(c) - 0x60)
+        require('ぁ' <= c <= 'ゖ' or c == 'ー', '读音只填口播假名，不含汉字或句末标点')
+        out.append(c)
+    require(any(c != 'ー' for c in out), '读音缺假名')
+    return ''.join(out)
 
 
 def audit(data, video=None):
@@ -58,6 +74,34 @@ def audit(data, video=None):
                 got = [v[1] for v in actual]
                 state = '标记相符' if expected == got else '偏离'
                 details = dict(expected=expected, observed=actual, counts=[len(expected),len(got)])
+        elif kind == 'cue':
+            keys.update(('target_seconds', 'observed', 'tolerance_frames'))
+            target, tolerance = row['target_seconds'], row.get('tolerance_frames')
+            require(type(target) in (float, int), name+' 目标秒数须为数字')
+            planned = Fraction(str(target)) * fps
+            require(0 <= planned < total, name+' 目标时点超出视频')
+            require(tolerance is None or (type(tolerance) is int and tolerance >= 0),
+                    name+' 容差须为非负整数帧')
+            require('observed' in row, name+' 缺少实测帧或 null')
+            details = dict(target_seconds=target, observed=actual)
+            if actual is None:
+                state = '待核'
+            else:
+                delta = frame(actual) - planned
+                details.update(observed_seconds=round(float(actual/fps), 4),
+                               delta_seconds=round(float(delta/fps), 4),
+                               delta_frames=round(float(delta), 4))
+                if tolerance is not None:
+                    state = '标记相符' if abs(delta) <= tolerance else '偏离'
+        elif kind == 'reading':
+            keys.update(('expected', 'observed'))
+            expected = kana(row['expected'])
+            require('observed' in row, name+' 缺少听辨假名或 null')
+            details = dict(expected=row['expected'], observed=actual)
+            if actual is None:
+                state = '待核'
+            else:
+                state = '标记相符' if expected == kana(actual) else '偏离'
         elif kind == 'cadence':
             keys.add('observed')
             require('observed' in row, name+' 未填 observed，无法判断是否已观察')
@@ -107,7 +151,7 @@ def main():
     except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
         print('无法核查：'+str(exc),file=sys.stderr)
         return 2
-    print(json.dumps(dict(results=results, note='只计算人工标记。未自动识别动作、效果、台词或打击感。'),ensure_ascii=False,indent=2))
+    print(json.dumps(dict(results=results, note='只计算人工标记。未自动识别动作、效果、台词、发音或打击感。'),ensure_ascii=False,indent=2))
     return int(any(r['state'] in ('偏离','待核') for r in results))
 
 

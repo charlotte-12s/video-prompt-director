@@ -41,6 +41,47 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(type='cadence')
 
+    def test_middle_can_drift_while_ending_on_time(self):
+        data = dict(fps=24, frames=1081, checks=[
+            dict(type='cue', name='mid', target_seconds=19, observed=369),
+            dict(type='cue', name='hit', target_seconds=35, observed=822, tolerance_frames=2),
+            dict(type='cue', name='end', target_seconds=42, observed=1012, tolerance_frames=4)])
+        mid, hit, end = audit(data)
+        self.assertEqual((mid['delta_frames'],mid['delta_seconds'],mid['state']),(-87,-3.625,'仅测量'))
+        self.assertEqual((hit['delta_seconds'],hit['state']),(-0.75,'偏离'))
+        self.assertEqual((end['delta_frames'],end['state']),(4,'标记相符'))
+
+    def test_fractional_cue(self):
+        r = self.verify(type='cue', target_seconds=1.001, observed=24, tolerance_frames=0)
+        self.assertEqual((r['delta_frames'], r['state']), (0, '标记相符'))
+        r = self.verify(type='cue', target_seconds=1, observed=24, tolerance_frames=0)
+        self.assertEqual((r['delta_seconds'],r['state']), (0.001,'偏离'))
+        self.assertEqual(self.verify(type='cue', target_seconds=0, observed=None)['state'],'待核')
+
+    def test_kana_comparison(self):
+        for given, heard, state in [('こてんりきがく','コテン リキガク','标记相符'),
+                                   ('こてんりきがく','コクテンリキガク','偏离'),
+                                   ('ブレイク','ﾌﾞﾚｲｸ','标记相符'),
+                                   ('ひかりでしばる',None,'待核'),
+                                   ('クラウン','くらうん','标记相符'),
+                                   ('スーパー','スパー','偏离'),
+                                   ('きって','きて','偏离'),
+                                   ('きゃく','きやく','偏离'),
+                                   ('かんそく','かそく','偏离')]:
+            with self.subTest(given=given, heard=heard):
+                self.assertEqual(self.verify(type='reading',expected=given,observed=heard)['state'],state)
+
+    def test_bad_cue_and_reading_inputs(self):
+        for args in [dict(target_seconds=0),dict(target_seconds=10.01,observed=0),
+                     dict(target_seconds=-1,observed=None),dict(target_seconds=True,observed=3),
+                     dict(target_seconds=1,observed=240),dict(target_seconds=1,observed=2,tolerance_frames=-1)]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.verify(type='cue', **args)
+        for args in [dict(expected='テスト'),dict(expected='古典', observed=None),
+                     dict(expected='コテン',observed=''),dict(expected='コテン',observed='・ー')]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.verify(type='reading', **args)
+
     def test_invalid(self):
         for row in [dict(type='span',start=1,end=4,max_frame=2),dict(type='events',expected=['甲'],observed=[[3,'甲'],[3,'甲']]),dict(type='events',expected=[],observed=[[240,'甲']]),dict(type='span',start=9,end=8),dict(type='events',expected=[])]:
             with self.assertRaises((ValueError,KeyError)):
