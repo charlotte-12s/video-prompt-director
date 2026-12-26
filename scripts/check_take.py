@@ -58,6 +58,19 @@ def audit(data, video=None):
                 got = [v[1] for v in actual]
                 state = '标记相符' if expected == got else '偏离'
                 details = dict(expected=expected, observed=actual, counts=[len(expected),len(got)])
+        elif kind == 'cadence':
+            keys.add('observed')
+            require('observed' in row, name+' 未填 observed，无法判断是否已观察')
+            if actual is None:
+                state = '待核'
+            else:
+                require(isinstance(actual, list) and len(actual) >= 2,
+                        name+' 至少需要两个同类事件的起帧')
+                points = [frame(n) for n in actual]
+                gaps = [b-a for a,b in zip(points,points[1:])]
+                require(all(n > 0 for n in gaps), name+' 事件起帧须严格递增')
+                details = dict(observed=points, interval_frames=gaps,
+                               interval_seconds=[round(float(n/fps),4) for n in gaps])
         elif kind in ('span','offset'):
             keys.update(('start','end','min_frames','max_frames'))
             a,b = row['start'],row['end']

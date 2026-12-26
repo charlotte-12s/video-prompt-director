@@ -25,6 +25,22 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.verify(type='offset',start=44,end=40,max_frames=-1)['state'],'标记相符')
         self.assertEqual(self.verify(type='span',start=1,end=None,max_frames=2)['state'],'待核')
 
+    def test_cadence(self):
+        regular = self.verify(type='cadence',observed=[0,6,12,18])
+        self.assertEqual(regular['state'], '仅测量')
+        self.assertEqual(regular['interval_frames'], [6,6,6])
+        changing = self.verify(type='cadence',observed=[222,230,235,239])
+        self.assertEqual(changing['interval_frames'], [8,5,4])
+        self.assertEqual(changing['interval_seconds'], [0.3337,0.2085,0.1668])
+        self.assertEqual(self.verify(type='cadence',observed=None)['state'], '待核')
+
+    def test_invalid_cadence(self):
+        for marks in ([],[4],[4,4],[12,6],[2,240],[0,False],[3,None],['3',4]):
+            with self.subTest(marks=marks), self.assertRaises(ValueError):
+                self.verify(type='cadence',observed=marks)
+        with self.assertRaises(ValueError):
+            self.verify(type='cadence')
+
     def test_invalid(self):
         for row in [dict(type='span',start=1,end=4,max_frame=2),dict(type='events',expected=['甲'],observed=[[3,'甲'],[3,'甲']]),dict(type='events',expected=[],observed=[[240,'甲']]),dict(type='span',start=9,end=8),dict(type='events',expected=[])]:
             with self.assertRaises((ValueError,KeyError)):
