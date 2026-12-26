@@ -31,6 +31,23 @@ class StoryChecks(unittest.TestCase):
             self.assertIs(result["passed"], ok)
             return result
 
+    def test_summon_does_not_count_as_visible_or_counter(self):
+        spec = {"quotes": "「」", "dialogue": [
+            {"cue": "甲喊", "text": "光れ！", "segment": 1},
+            {"cue": "乙答", "text": "今だ！", "segment": 1}],
+            "events": [{"segment":1,"name":"反制","require":["双影同框"],
+                        "order":["甲喊","双影同框","扑空","乙答","回身"]}]}
+        scene = "0–5秒｜对位\n甲喊「光れ！」双影同框，扑空，乙答「今だ！」回身。"
+        self.check(scene, spec)
+        for a,b in [("双影同框",""),("扑空，乙答「今だ！」","乙答「今だ！」扑空"),
+                    ("乙答","甲答"),("今だ！」","今だ！"),("甲喊「光れ！」","")]:
+            self.check(scene.replace(a,b),spec,ok=False)
+        self.check(scene,dict(spec,quotes="<>"),ok=False)
+        self.check(scene,{"quotes":"「」"},ok=False)
+        self.check(scene,{"quotes":"「」","events":[
+            {"segment":1,"name":"画面","require":["光れ！"]}]},ok=False)
+        self.check("甲的「护卫」说“好。”",{"dialogue":[{"text":"好。","cue":"说"}]})
+
     def test_clean_and_chorus(self):
         result = self.check(DRAFT.replace('抢答“', '抢答： “'), args=("--clean", "--duration", "8"))
         self.assertFalse(result["warnings"])

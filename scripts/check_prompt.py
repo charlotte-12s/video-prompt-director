@@ -179,9 +179,14 @@ def check_story(text, segments, path, errors, warnings):
     except (OSError, ValueError) as exc:
         errors.append(f"无法读取剧情核对表 {path}：{exc}")
         return
-    if not isinstance(spec, dict) or not spec or set(spec) - {"dialogue", "events", "preamble"}:
+    if not isinstance(spec, dict) or not (set(spec) - {"quotes"}) or set(spec) - {"dialogue", "events", "preamble", "quotes"}:
         errors.append("剧情核对表须包含 dialogue、events 或 preamble，不接受未知字段")
         return
+    quotes = spec.get("quotes", "“”")
+    if quotes not in ("“”", "「」"):
+        errors.append("quotes 只支持 “” 或 「」")
+        return
+    dialogue_re = DIALOGUE if quotes == "“”" else re.compile(r'「([^「」\n]*)」')
     lines = text.splitlines()
     groups = [list(segment_lines(lines, segments, i)) for i in range(len(segments))]
     if not groups:
@@ -198,7 +203,7 @@ def check_story(text, segments, path, errors, warnings):
 
     def check_visible(label, pairs, rules):
         # Plain text only. A negation or a title is still a literal mention.
-        clean = [(no, DIALOGUE.sub(" ", line)) for no, line in pairs]
+        clean = [(no, dialogue_re.sub(" ", line)) for no, line in pairs]
         body = "\n".join(line for _, line in clean)
         missing = [word for word in rules.get("require", []) if word not in body]
         if missing:
@@ -258,9 +263,9 @@ def check_story(text, segments, path, errors, warnings):
     actual = []
     for n, group in enumerate(groups, 1):
         for line_no, line in group:
-            if any(q in DIALOGUE.sub("", line) for q in "“”"):
+            if any(q in dialogue_re.sub("", line) for q in quotes):
                 errors.append(f"第{line_no}行对白引号未配对或跨行，请人工核对")
-            for match in DIALOGUE.finditer(line):
+            for match in dialogue_re.finditer(line):
                 prefix = line[:match.start()].rstrip().rstrip("：:").rstrip()
                 actual.append((match[1], prefix, n, line_no))
     if len(actual) != len(expected):
