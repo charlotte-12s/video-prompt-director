@@ -10,7 +10,8 @@ video-prompt-director 确定性校验脚本。
 5. 可选的编号素材越界、原句缺失与显式时间轴检查
 6. 可选的分段时长、文本行数和非空白字符分布
 7. 按给定单次时长范围，提示逐段独立生成的素材需求
-8. 按独立核对表检查引号对白、发声提示与指定段落的原文
+8. 按独立核对表检查引号对白、发声提示与指定段落、镜内区间的原文
+9. 可选的局部密度、等速跟随与运镜冲突提示
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -25,6 +26,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+if __package__:
+    from .motion_checks import beat_groups, review_shot, camera_warnings
+else:
+    from motion_checks import beat_groups, review_shot, camera_warnings
 
 
 @dataclass
@@ -238,15 +244,32 @@ def check_story(text, segments, path, errors, warnings):
         return
     for i, event in enumerate(events, 1):
         if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
-                or set(event) - {"segment", "name", "require", "exclude", "order"}
+                or set(event) - {"segment", "name", "require", "exclude", "order", "window"}
                 or not valid_segment(event["segment"]) or not literal(event["name"])
                 or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
                 or ("order" in event and (len(event["order"]) < 2
                     or len(set(event["order"])) != len(event["order"])))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude，order 至少两项且不重复")
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window，order 至少两项且不重复")
             continue
         n = event["segment"]
-        check_visible(f"第{n}段「{event['name']}」", groups[n-1], event)
+        pairs = groups[n-1]
+        label = f"第{n}段「{event['name']}」"
+        if "window" in event:
+            interval = event["window"]
+            if not (isinstance(interval, list) and len(interval) == 2
+                    and all(type(x) in (int, float) and 0 <= x < math.inf for x in interval)
+                    and interval[0] < interval[1]):
+                errors.append(f"{label}的 window 须为递增的两个非负绝对秒数")
+                continue
+            groups_in_shot, issues = beat_groups(pairs, segments[n-1])
+            scope = [rows for start, end, rows in groups_in_shot if [start, end] == interval]
+            if not scope:
+                errors.extend(issues)
+                errors.append(f"{label}没有明确对应的镜内区间 {interval}，请核对行首或句首标记")
+                continue
+            pairs = scope[0]
+            label += f" {interval[0]:g}–{interval[1]:g}秒"
+        check_visible(label, pairs, event)
 
     if "dialogue" not in spec:
         return
@@ -345,6 +368,7 @@ def check_prompt_file(
     segment_stats: bool = False,
     clip_range: Optional[Tuple[float, float]] = None,
     check_risks: bool = False,
+    motion: bool = False,
     story_check: Optional[Path] = None,
 ) -> Tuple[bool, dict]:
     text = file_path.read_text(encoding="utf-8")
@@ -521,6 +545,26 @@ def check_prompt_file(
             )
         warnings.extend(risk_warnings)
 
+    if motion and source_ranges:
+        errors.append("变速与运镜检查仅用于提示词正文")
+    if (motion or clean_mode or check_risks) and not source_ranges:
+        lines = text.splitlines()
+        shots = timeline_info["segments"]
+        notices = []
+        if motion:
+            top = shots[0]["line"] if shots else len(lines)+1
+            pre = [(n,l) for n,l in picture_lines(text) if n < top]
+            notices.extend(camera_warnings(pre, "全局说明" if shots else "正文",
+                                           None if shots else expected_duration))
+        for i, shot in enumerate(shots):
+            pairs = list(segment_lines(lines, shots, i))
+            beats, notes = review_shot(pairs, shot, i+1, motion)
+            if beats:
+                shot["beats"] = beats
+            notices.extend(notes)
+        warnings.extend(notices)
+        risk_warnings.extend(notices)
+
     passed = len(errors) == 0
     result = {
         "file": str(file_path),
@@ -616,7 +660,9 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=None, help="完整时间轴目标时长或源片时长（秒）")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
-    parser.add_argument("--check-risks", action="store_true", help="单独启用五类实拍高危风险告警（否定词/两位小数秒/画外肢体/短镜过载/纯静止反漂移）")
+    parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
+    parser.add_argument("--motion", action="store_true",
+                        help="需要变速时，提示等速、同步跟随、短时机位堆叠与镜内局部过载风险")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
@@ -633,6 +679,8 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
+    if args.motion and (args.source_ranges or args.check_skill):
+        parser.error("--motion 仅适用于提示词正文")
     if args.story_check and (args.check_skill or args.source_ranges):
         parser.error("--story-check 仅适用于提示词正文")
     if args.clip_range and (args.source_ranges or args.check_skill):
@@ -660,6 +708,7 @@ def main() -> int:
             segment_stats=args.segment_stats,
             clip_range=tuple(args.clip_range) if args.clip_range else None,
             check_risks=args.check_risks,
+            motion=args.motion,
             story_check=args.story_check,
         )
 
@@ -667,6 +716,8 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         status = "PASS" if passed else "FAIL"
+        if passed and args.motion and result["risk_warnings"]:
+            status = "REVIEW"
         print(f"[{status}] {target_path}")
         if not args.check_skill:
             print(
@@ -692,6 +743,9 @@ def main() -> int:
                         cps = f" ≈ {stat['chars_per_second']:.1f}字/秒" if stat.get("chars_per_second") is not None else ""
                         print(f"  第{seg['line']}行 {seg['raw']} | {stat['seconds']:g}秒 | "
                               f"{stat['text_lines']}行 | {stat['non_whitespace_chars']}个非空白字符{cps}")
+                        for beat in seg.get("beats", []):
+                            print(f"    镜内 {beat['start']:g}–{beat['end']:g}秒 | "
+                                  f"{beat['chars']}字 ≈ {beat['chars_per_second']:.1f}字/秒")
             else:
                 print("时间轴：未检测到行首时间分段")
         else:
