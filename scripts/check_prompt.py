@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
-    from .motion_checks import beat_groups, review_shot, camera_warnings
+    from .motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes
 else:
-    from motion_checks import beat_groups, review_shot, camera_warnings
+    from motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes
 
 
 @dataclass
@@ -556,8 +556,10 @@ def check_prompt_file(
             pre = [(n,l) for n,l in picture_lines(text) if n < top]
             notices.extend(camera_warnings(pre, "全局说明" if shots else "正文",
                                            None if shots else expected_duration))
-        for i, shot in enumerate(shots):
-            pairs = list(segment_lines(lines, shots, i))
+        groups = [list(segment_lines(lines, shots, i)) for i in range(len(shots))]
+        if motion:
+            notices.extend(repeated_routes(groups))
+        for i, (shot, pairs) in enumerate(zip(shots, groups)):
             beats, notes = review_shot(pairs, shot, i+1, motion)
             if beats:
                 shot["beats"] = beats

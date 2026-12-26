@@ -89,6 +89,12 @@ class Motion(unittest.TestCase):
     def test_actors_in_sync_not_camera(self):
         self.assertFalse(self.check("镜头守住接点，双方同步抬臂。")["risk_warnings"])
 
+    def test_adjacent_camera_routes(self):
+        draft = "0–4秒｜急推，甩镜，拉远。\n4–8秒｜急推，甩镜，拉远。"
+        self.assertTrue(any("同一组运镜" in s for s in self.check(draft)["risk_warnings"]))
+        self.assertFalse(self.check(draft.replace("甩镜","俯拍",1))["risk_warnings"])
+        self.assertFalse(self.check(draft.replace("急推，甩镜，拉远","固定机位"))["risk_warnings"])
+
     def test_unrelated_timestamps(self):
         clean = "0–4秒｜独舞\n约第1秒她起身。\n【配乐时间轴】\n第1秒，匀速。\n第2秒，" + "音"*200
         self.assertFalse(self.check(clean)["risk_warnings"])

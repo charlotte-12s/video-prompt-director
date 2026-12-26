@@ -104,3 +104,18 @@ def review_shot(pairs, seg, index, motion):
             # Movement and cadence cues were already checked at shot level.
             warnings.extend(camera_warnings(rows, label, b-a, local_only=True))
     return stats, warnings
+
+
+def repeated_routes(groups):
+    """Flag adjacent identical multi-move sequences for review, not repeated static framing."""
+    notes = []
+    previous = []
+    for i, pairs in enumerate(groups, 1):
+        body = "\n".join(SPEECH.sub("", line) for _, line in pairs)
+        route = [m[0] for m in MOVE.finditer(body)
+                 if not NEG.search(body[max(0, m.start()-18):m.start()])]
+        if len(route) >= 3 and route == previous:
+            notes.append(f"第{i-1}、{i}镜连续使用同一组运镜（{'、'.join(route[:5])}），"
+                         "确认是有意呼应，或给后一次转折换观察位置")
+        previous = route
+    return notes
