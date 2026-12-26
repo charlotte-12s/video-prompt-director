@@ -99,3 +99,39 @@ class Motion(unittest.TestCase):
         clean = "0–4秒｜独舞\n约第1秒她起身。\n【配乐时间轴】\n第1秒，匀速。\n第2秒，" + "音"*200
         self.assertFalse(self.check(clean)["risk_warnings"])
         self.assertNotIn("beats",self.check(clean)["timeline"]["segments"][0])
+
+    def test_multi_round_lock_in_global_brief(self):
+        prompt = "两轮连打共用同一条斜侧中全景，四者一直可见。\n" + TEXT
+        r = self.check(prompt)
+        self.assertEqual(len(r["risk_warnings"]), 1)
+        self.assertIn("第1行",r["risk_warnings"][0])
+        self.assertTrue(r["passed"])
+        self.assertFalse(self.check(prompt, flags=("--clean",))["risk_warnings"])
+        self.assertFalse(self.check("两轮连打在同一侧，镜头先让开再接住。\n"+TEXT)["risk_warnings"])
+
+    def test_same_composition_is_not_automatically_wrong(self):
+        for phrase in ["全程保持四人全身同框，慢舞排练。", "两轮连打无需切镜，避免始终同框。",
+                       "第一轮同框，第二轮从腕下抢进。", "他喊「快拳全程全景！」",
+                       "快拳一镜到底，沿梁追到斜侧。", "不让拳面一直抵着，光散尽才后仰。"]:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.check(phrase)["risk_warnings"], [])
+
+    def test_overloaded_stable_shot(self):
+        line = "第3秒半，第二轮，后脚拨开棍尾，同时侧脸开口，双拳连续抢入。"
+        x = TEXT.replace("第3秒半，第二轮。镜头横移，后手抢进。",line)
+        notes = self.check(x)["risk_warnings"]
+        self.assertEqual(len(notes),1)
+        self.assertIn("3.5–5秒",notes[0])
+        self.assertFalse(self.check(x.replace("同时侧脸开口","镜头沿棍尾看清空隙"))["risk_warnings"])
+
+    def test_hold_with_delayed_body_reaction(self):
+        x = "终拳一直抵住盾牌，等金光散尽，持盾人才后仰。"
+        self.assertEqual(len(self.check(x)["risk_warnings"]),1)
+        for body in ["终拳顶住就弹开，肩膀早已后仰，金光散尽。","拳头持续抵着盾，双腿逐渐失衡。", "她说「"+x+"」"]:
+            self.assertFalse(self.check(body)["risk_warnings"])
+
+    def test_half_second_start_and_end(self):
+        t = "0–5秒｜两轮\n第0至1秒半，接住。\n第1秒半至3秒半，拨开。\n第3秒半至5秒，收束。"
+        groups = self.check(t)["timeline"]["segments"][0]["beats"]
+        self.assertEqual([(b["start"],b["end"]) for b in groups],[(0,1.5),(1.5,3.5),(3.5,5)])
+        self.check(TEXT.replace("第3秒半，","第3秒半至5秒，"),SPEC)

@@ -99,3 +99,25 @@ class StoryChecks(unittest.TestCase):
             draft = '0–4秒｜窗前\n【音效】\n风声\n' + header + '\n全场“远响”。'
             result = self.check(draft, {"dialogue": []}, args=("--segment-stats",))
             self.assertEqual(result["timeline"]["segments"][0]["stats"]["non_whitespace_chars"], 8)
+
+class ExactMentions(unittest.TestCase):
+    check = StoryChecks.check
+    body = "0–4秒｜交手\n第0秒，露出铜钟。他喊「撞钟！」\n第3秒，撞钟，松手。"
+    event = {"segment":1, "name":"全镜", "require":["露出铜钟"], "counts":{"撞钟":1}}
+    spec = {"quotes":"「」", "events":[event, {"segment":1,"name":"收束","window":[3,4],"require":["撞钟"]}]}
+
+    def test_repetition_and_timing_are_independent(self):
+        self.check(self.body, self.spec)
+        self.check(self.body.replace("松手","松手后又撞钟"), self.spec, ok=False)
+        self.check(self.body.replace("撞钟，松手","松手").replace("露出铜钟","露出铜钟，撞钟"), self.spec, ok=False)
+        event = dict(self.event, counts={"撞钟":2})
+        self.check(self.body.replace("松手","松手后又撞钟"), dict(self.spec,events=[event]))
+
+    def test_exclude_dialogue_and_earlier_action(self):
+        row = dict(self.event,name="前段",window=[0,3],counts={"撞钟":0})
+        self.check(self.body, dict(self.spec,events=[row]))
+
+    def test_count_validation(self):
+        for val in [{},None,[],{"撞钟":-1},{"":1},{"撞钟":True},{"撞钟":1.2}]:
+            with self.subTest(value=val):
+                self.check(self.body,dict(self.spec,events=[dict(self.event,counts=val)]),ok=False)

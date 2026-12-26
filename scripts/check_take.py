@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 from fractions import Fraction
 from pathlib import Path
 import sys
@@ -30,6 +31,50 @@ def kana(value):
         out.append(c)
     require(any(c != 'ー' for c in out), '读音缺假名')
     return ''.join(out)
+
+
+def track(samples, frame, fps, name):
+    """One comparable, uninterrupted view. Horizontal or vertical coordinates on one axis."""
+    require(isinstance(samples, list) and len(samples) >= 3,
+            name+' 至少三次取样，每行填帧号、地标、甲、乙在同一轴上的位置')
+    require(all(isinstance(r, list) and len(r) == 4 for r in samples), name+' 缺少坐标')
+    positions = [frame(r[0]) for r in samples]
+    steps = [b-a for a,b in zip(positions,positions[1:])]
+    require(steps[0] > 0 and len(set(steps)) == 1, name+' 必须递增、等帧距取样')
+    for r in samples:
+        require(all(type(x) in (float,int) and math.isfinite(x) for x in r[1:]),
+                name+' 坐标须为有限数值，缺少证据请整组填 null')
+    _, mark, left, right = zip(*samples)
+
+    def difference(xs, ys):
+        return [round(x-y, 4) for x,y in zip(xs,ys)]
+
+    def changes(xs):
+        return difference(xs[1:], xs[:-1])
+
+    gaps = difference(right,left)
+    return dict(sample_frames=positions, step_frames=steps[0], step_seconds=round(float(steps[0]/fps),4),
+                landmark_step=changes(mark), a_step=changes(left), b_step=changes(right),
+                a_relative_step=changes(difference(left,mark)),
+                b_relative_step=changes(difference(right,mark)), signed_gap=gaps,
+                gap_step=changes(gaps), basis='同轴画内位置，乙减甲为有向间距，不能据此推断三维速度')
+
+
+def impact(row, frame, fps, name):
+    """Body response and separation can occur in either order."""
+    first = frame(row['contact'])
+    result = dict(contact=first)
+    unknown = False
+    for k in ('local','balance','release'):
+        at = row[k]
+        if at is None:
+            unknown = True
+            result[k] = None
+            continue
+        delta = frame(at)-first
+        require(delta >= 0, name+' 反应或分离早于接触，预判动作另记')
+        result[k] = dict(frame=at, delay_frames=delta, delay_seconds=round(float(delta/fps),4))
+    return ('待核' if unknown else '仅测量'), result
 
 
 def audit(data, video=None):
@@ -102,6 +147,16 @@ def audit(data, video=None):
                 state = '待核'
             else:
                 state = '标记相符' if expected == kana(actual) else '偏离'
+        elif kind == 'track':
+            keys.add('observed')
+            require('observed' in row, name+' 缺少取样或 null')
+            if actual is None:
+                state = '待核'
+            else:
+                details = track(actual, frame, fps, name)
+        elif kind == 'impact':
+            keys.update(('contact','local','balance','release'))
+            state, details = impact(row, frame, fps, name)
         elif kind == 'cadence':
             keys.add('observed')
             require('observed' in row, name+' 未填 observed，无法判断是否已观察')

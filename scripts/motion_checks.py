@@ -5,7 +5,7 @@ import re
 
 # 行首或句首绝对秒数。孤立的起点延续至下一标记或本镜结束。
 BEAT = re.compile(
-    r"^\s*第(?P<a>\d+(?:\.\d+)?)(?:秒?\s*[-–—~～至到]\s*"
+    r"^\s*第(?P<a>\d+(?:\.\d+)?)(?:(?P<start_half>秒半|秒)?\s*[-–—~～至到]\s*"
     r"(?P<b>\d+(?:\.\d+)?))?秒(?P<half>半)?(?=[，,、：:。\s｜|]|$)"
 )
 SPEECH = re.compile(r"「[^」\n]*」|“[^”\n]*”")
@@ -36,7 +36,7 @@ def beat_groups(pairs, segment):
     for number, line in cue_lines(pairs, segment):
         match = BEAT.match(line)
         if match:
-            start = float(match["a"])
+            start = float(match["a"]) + (.5 if match["start_half"] == "秒半" else 0)
             end = float(match["b"]) if match["b"] else None
             if match["half"]:
                 if end is None:
@@ -57,6 +57,45 @@ def beat_groups(pairs, segment):
     return ([] if issues else groups), issues
 
 
+# 仅指出同时出现的文字要求。方向延续、固定机位、一镜到底各自都不等于锁构图。
+BARRAGE = re.compile(r"连打|快拳|连续出拳|连拳|密集拳|连续抢入|两轮(?:追打|交锋|攻防|连击)|拳影")
+FRAME_LOCK = re.compile(
+    r"(?:共用|始终|全程|一直|从头到尾|保持不变|固定在|只用|始终保持)[^。！？；，,\n]{0,14}"
+    r"(?:中全景|全景|全身|同框|同一构图|同一景别|同一画幅|画面正中|侧面跟拍|大小不变)|"
+    r"(?:同一构图|同一景别|同框|全景|全身)[^。！？；，,\n]{0,8}(?:贯穿|拍完|不变|到底)"
+)
+FOOT = re.compile(r"靴|鞋|脚底|脚下|落脚|脚踝|脚尖|脚跟|前脚|后脚|一脚|足下|踩|跨过")
+FACE = re.compile(r"嘴形|嘴型|口型|侧唇|嘴部|脸部|下颌|白须|嘴角|侧脸|开口|对嘴|正脸")
+EXCHANGE = re.compile(r"连打|第二轮|连拳|连击|快拳|换手|反击|格挡|反扑|出拳|拳面|抢入")
+OVERLAP = re.compile(r"同时|同一瞬|同步|一边|又要|还要|同框|始终|边喊边|一齐|同一画面")
+HOLD = re.compile(r"(?:拳面|拳头|拳锋|重拳|终拳)[^。！？；，,\n]{0,10}"
+                  r"(?:持续|一直|始终|长时间|久久)(?:压在|贴住|抵着|抵住|压住|顶住|紧贴)")
+LATE = re.compile(r"(?:光|特效|烟|尘|火花|闪光|爆炸)[^。！？；\n]{0,12}(?:消散|散尽|褪去|退尽|熄灭|结束|散去)"
+                  r"[^。！？；\n]{0,12}才(?:开始)?(?:后仰|失衡|倒飞|退开|滑退|弯腰|倒退|弹开|踉跄)")
+
+
+def framing_warnings(pairs, label):
+    """Flag global and per-shot locks. A lock is a design question, not a ban."""
+    notes = []
+    for n, line in pairs:
+        body = SPEECH.sub(" ", line)
+        for m in FRAME_LOCK.finditer(body):
+            if NEG.search(body[max(0, m.start()-18):m.start()]) or NEG.search(m[0]):
+                continue
+            scope = body[max(0, m.start()-90):m.end()+100]
+            if BARRAGE.search(scope):
+                notes.append(f"{label}第{n}行「{m[0]}」覆盖连续交手。核实要锁的是方向还是景别。"
+                             "保留指定构图时用纵深和让位交接，否则让上一轮的失守带出新视角")
+                break
+        for m in HOLD.finditer(body):
+            if (not NEG.search(body[max(0, m.start()-18):m.start()]) and not NEG.search(m[0])
+                    and LATE.search(body[m.end():m.end()+80])):
+                notes.append(f"{label}第{n}行「{m[0]}」后等退光才见失衡。核对是否刻意延迟，"
+                             "瞬发重击应先有受力变化，再让特效收尾")
+                break
+    return notes
+
+
 def camera_warnings(pairs, label, duration=None, *, local_only=False):
     body = "\n".join(SPEECH.sub("", line) for _, line in pairs)
 
@@ -66,6 +105,8 @@ def camera_warnings(pairs, label, duration=None, *, local_only=False):
                 and not NEG.search(m[0])]
 
     warnings = []
+    if not local_only:
+        warnings.extend(framing_warnings(pairs, label))
     # Only for an explicitly requested contrast in speed. A choice can be intentional.
     even = finds(EVEN)
     if even and not local_only:
@@ -77,14 +118,12 @@ def camera_warnings(pairs, label, duration=None, *, local_only=False):
     if duration and 0 < duration <= 2 and len(moves) >= 3:
         warnings.append(f"{label}短时连续调机位（{'、'.join(moves[:4])}），核对接触或转折是否留在画内")
     if duration and 0 < duration <= 2:
-        feet = re.search(r"靴|鞋|脚底|脚下|落脚|脚踝|脚尖|脚跟|前脚|后脚|一脚", body)
-        face = re.search(r"嘴形|口型|侧唇|嘴部|脸部|下颌|白须|嘴角", body)
-        exchange = re.search(r"连打|第二轮|连拳|连击|快拳|换手|反击|格挡|反扑", body)
+        feet, face, exchange = (next(iter(finds(pat)), None) for pat in (FOOT, FACE, EXCHANGE))
         redirect = re.search(r"(?:镜头|机位|摄影机)[^。！？\n]{0,16}(?:下压|下沉|俯|仰|上摇|下摇)|"
                              r"抬到|切到|切向|甩向|切回|切特写", body)
-        if feet and face and exchange and redirect:
-            warnings.append(f"{label}脚下、面部和交手争夺视线（{feet[0]}、{face[0]}、{exchange[0]}），"
-                            "检查调机位时是否跳过接点，可让同一斜侧景容纳两处动作")
+        if feet and face and exchange and (redirect or (finds(OVERLAP) and finds(BARRAGE))):
+            warnings.append(f"{label}脚下、面部和交手争夺视线（{feet}、{face}、{exchange}）。"
+                            "先看哪一处改变局面，让上一动作的结果带出下一处，别为看齐三处拉远整轮")
     return warnings
 
 

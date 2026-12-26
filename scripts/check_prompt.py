@@ -207,6 +207,10 @@ def check_story(text, segments, path, errors, warnings):
     def terms(value):
         return isinstance(value, list) and bool(value) and all(map(literal, value))
 
+    def valid_counts(value):
+        return (isinstance(value, dict) and bool(value)
+                and all(literal(k) and type(v) is int and v >= 0 for k, v in value.items()))
+
     def check_visible(label, pairs, rules):
         # Plain text only. A negation or a title is still a literal mention.
         clean = [(no, dialogue_re.sub(" ", line)) for no, line in pairs]
@@ -218,6 +222,10 @@ def check_story(text, segments, path, errors, warnings):
             if word in body:
                 no = clean[body[:body.index(word)].count("\n")][0]
                 errors.append(f"{label}第{no}行出现约定排除的原文「{word}」，请核实语境")
+        for word, expected_count in rules.get("counts", {}).items():
+            actual_count = body.count(word)
+            if actual_count != expected_count:
+                errors.append(f"{label}指定原文「{word}」应出现{expected_count}次，实际{actual_count}次，请核对重复或漏写")
         # First mentions, not any subsequence. A premature result cannot be
         # hidden by repeating that result later in the shot.
         last_end = 0
@@ -244,12 +252,13 @@ def check_story(text, segments, path, errors, warnings):
         return
     for i, event in enumerate(events, 1):
         if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
-                or set(event) - {"segment", "name", "require", "exclude", "order", "window"}
+                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts"}
+                or ("counts" in event and not valid_counts(event["counts"]))
                 or not valid_segment(event["segment"]) or not literal(event["name"])
                 or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
                 or ("order" in event and (len(event["order"]) < 2
                     or len(set(event["order"])) != len(event["order"])))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window，order 至少两项且不重复")
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、counts（原文到非负整数的映射），order 至少两项且不重复")
             continue
         n = event["segment"]
         pairs = groups[n-1]
@@ -664,7 +673,7 @@ def main() -> int:
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
     parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
     parser.add_argument("--motion", action="store_true",
-                        help="需要变速时，提示等速、同步跟随、短时机位堆叠与镜内局部过载风险")
+                        help="需要变速时，提示等速、跟拍锁构图、反应过迟与短时多焦点等文字风险")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")

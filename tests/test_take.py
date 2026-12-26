@@ -96,3 +96,38 @@ class Evidence(unittest.TestCase):
             p.write_bytes(b'raw')
             with self.assertRaises(ValueError):
                 audit(data,p)
+
+    def test_tracking_gap_and_ground_displacement(self):
+        rows = [[10,30,60,95],[16,50,60,95],[22,70,80,90],[28,90,110,90]]
+        r = self.verify(type="track", observed=rows)
+        self.assertEqual(r["step_frames"],6)
+        self.assertEqual(r["landmark_step"],[20,20,20])
+        self.assertEqual(r["a_step"],[0,20,30])
+        self.assertEqual(r["a_relative_step"],[-20,0,10])
+        self.assertEqual(r["b_relative_step"],[-20,-25,-20])
+        self.assertEqual(r["signed_gap"],[35,35,10,-20])
+        self.assertEqual(r["gap_step"],[0,-25,-30])
+        self.assertEqual(r["state"],"仅测量")
+
+    def test_tracking_rejects_incomparable_input(self):
+        rows = [[1,20,5,10],[6,20,6,10]]
+        for tail in [[], [[9,20,10,20]], [[11,1,2]], [[11,2,3,None]], [[11,True,3,25]], [[11,0,float('nan'),4]]]:
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                self.verify(type='track',observed=rows+tail)
+        self.assertEqual(self.verify(type='track',observed=None)['state'],'待核')
+
+    def test_impact_recoil_can_precede_loss_of_balance(self):
+        r = self.verify(type='impact',contact=90,local=90,balance=114,release=92)
+        self.assertEqual(r["local"]["delay_frames"],0)
+        self.assertEqual(r["balance"]["delay_seconds"],1.001)
+        self.assertEqual(r["release"]["delay_frames"],2)
+        self.assertEqual(r['state'],'仅测量')
+
+    def test_unknown_response_is_not_zero(self):
+        r = self.verify(type='impact',contact=10,local=None,balance=14,release=None)
+        self.assertEqual(r['state'],'待核')
+        self.assertIsNone(r['local'])
+        self.assertEqual(r['balance']['delay_frames'],4)
+        for b in (9,False,240):
+            with self.assertRaises(ValueError):
+                self.verify(type='impact',contact=10,local=10,balance=b,release=20)

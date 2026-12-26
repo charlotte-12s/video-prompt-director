@@ -133,11 +133,16 @@ python3 scripts/check_prompt.py tests/luban_mozi_41s_clean_prompt.txt --segment-
 # 假设入口单次支持 3 至 8 秒。按剪辑区间逐条生成时核查素材用量
 python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --clip-range 3 8 --duration 8
 
+# 对需要变速的稿件做额外文字复查
+python3 scripts/check_prompt.py tests/sample_c1_scifi_duel_20s_9x16.txt --motion --clean
+
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
 ```
 
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
+
+`--motion` 提示跟拍锁景别、短拍视线冲突和效果掩盖受力等风险。REVIEW 供人工复核，退出码仍为 0。回片可用[人工标记](references/take-check.md)核算画内位移及接触后各项反应的间隔。脚本不自动判断打击感。
 
 `--source-ranges` 用于同一源片中按序、互不重叠的编辑区间，可写成 3–5秒 或 00:03–00:05。不同源片分开检查。只解析能识别的区间，请另核对是否漏写目标时段。不要与完整时间轴校验混用。
 
