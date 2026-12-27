@@ -3,6 +3,11 @@ from __future__ import annotations
 
 import re
 
+if __package__:
+    from .view_checks import continuity_risks
+else:
+    from view_checks import continuity_risks
+
 # 行首或句首绝对秒数。孤立的起点延续至下一标记或本镜结束。
 BEAT = re.compile(
     r"^\s*第(?P<a>\d+(?:\.\d+)?)(?:(?P<start_half>秒半|秒)?\s*[-–—~～至到]\s*"
@@ -28,6 +33,18 @@ def cue_lines(pairs, segment):
                 yield number, line[start:boundary]
                 start = boundary
         yield number, line[start:]
+
+
+def prefix_rows(pairs, segment, start):
+    """Collect all picture text before the matching absolute beat."""
+    for n, line in cue_lines(pairs, segment):
+        m = BEAT.match(line)
+        if m:
+            a = float(m["a"]) + (.5 if m["start_half"] == "秒半" or
+                                (not m["b"] and m["half"]) else 0)
+            if a >= start:
+                return
+        yield n, line
 
 
 def beat_groups(pairs, segment):
@@ -233,6 +250,7 @@ def staging_warnings(rows, label, duration, protected=False):
                      "用同一处地标比前后两步的躯干位移，接近时让机位先到")
     if not protected and not live_rush(body):
         return notes
+    notes.extend(continuity_risks(rows, label))
     interruption = any(not re.search(r"(?:没有|无需|不曾|并未|不会|不必|不得|从未)$",body[:m.start()])
                        for m in RESET.finditer(body))
     if interruption or FINISH.search(body):

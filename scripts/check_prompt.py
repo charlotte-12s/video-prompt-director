@@ -3,7 +3,7 @@
 video-prompt-director 确定性校验脚本。
 
 仅执行确定性检查：
-1. 提示词字符统计与上限核对
+1. 提示词字符和 UTF-8 字节统计与上限核对
 2. 时间轴覆盖、空档、重叠、倒退与目标总时长核对
 3. 净稿元信息污染与越界声明检查（可选 --clean）
 4. Skill 目录内部链接与配置完整性检查（--check-skill）
@@ -29,10 +29,12 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
-    from .motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings,
+    from .view_checks import verify_view
+    from .motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
 else:
-    from motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings,
+    from view_checks import verify_view
+    from motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
 
 
@@ -263,14 +265,14 @@ def check_story(text, segments, path, errors, warnings, protected=None):
 
     for i, event in enumerate(events, 1):
         if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
-                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts", "speech"}
+                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts", "speech", "first_show", "same_view", "visible_for"}
                 or ("counts" in event and not valid_counts(event["counts"]))
                 or not valid_segment(event["segment"]) or not literal(event["name"])
                 or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
                 or ("speech" in event and event["speech"] != [] and not terms(event["speech"]))
                 or ("order" in event and (len(event["order"]) < 2
                     or len(set(event["order"])) != len(event["order"])))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、speech、counts（原文到非负整数的映射），order 至少两项且不重复")
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、speech、first_show、same_view、visible_for、counts（原文到非负整数的映射），order 至少两项且不重复")
             continue
         n = event["segment"]
         pairs = groups[n-1]
@@ -289,6 +291,14 @@ def check_story(text, segments, path, errors, warnings, protected=None):
             pairs = scope[0]
             label += f" {interval[0]:g}–{interval[1]:g}秒"
             timed.setdefault(event["name"], []).append((event, pairs))
+        if {"same_view", "first_show", "visible_for"}.intersection(event):
+            earlier = [row for group in groups[:n-1] for row in group]
+            if "window" in event:
+                # The prefix before the first beat and earlier beats may share a line.
+                earlier.extend(prefix_rows(groups[n-1], segments[n-1], interval[0]))
+            shot = segments[n-1]
+            span = event.get("window", (shot["start"], shot["end"]))
+            verify_view(label, event, pairs, earlier, span, errors)
         check_visible(label, pairs, event)
         if "speech" in event:
             spoken = [s for _, line in pairs for s in dialogue_re.findall(line)]
@@ -331,7 +341,7 @@ def check_story(text, segments, path, errors, warnings, protected=None):
                     protected.add((previous_segment,a,b))
                 order = event.get("order", [])
                 if not order:
-                    errors.append(f"{label}「{ref}」需用 order 核对出手与受力结果")
+                    errors.append(f"{label}「{ref}」需用 order 核对动作与可见结果")
                 body = action_text(pairs)
                 if any(word not in body for word in order + event["require"]):
                     errors.append(f"{label}「{ref}」动作依据缺失或仅见于引语、否定句，请核对正向动作")
@@ -441,8 +451,10 @@ def check_prompt_file(
     check_risks: bool = False,
     motion: bool = False,
     story_check: Optional[Path] = None,
+    max_bytes: Optional[int] = None,
 ) -> Tuple[bool, dict]:
-    text = file_path.read_text(encoding="utf-8")
+    raw = file_path.read_bytes()
+    text = raw.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
     total_chars = len(text)
     non_ws_chars = len(re.sub(r"\s+", "", text))
 
@@ -464,6 +476,9 @@ def check_prompt_file(
     for phrase in dict.fromkeys(verbatim):
         if not phrase.strip() or text.count(phrase) < verbatim.count(phrase):
             errors.append(f"指定原文缺失或次数不足：{phrase}")
+
+    if max_bytes is not None and len(raw) > max_bytes:
+        errors.append(f"提示词 UTF-8 字节数超出上限：{len(raw)} > {max_bytes}")
 
     if max_chars is not None and total_chars > max_chars:
         errors.append(f"字符数超出上限：{total_chars} > {max_chars}")
@@ -606,14 +621,16 @@ def check_prompt_file(
                 risk_warnings.append(
                     f"部分分段信息密度偏高（> 110 字/秒，如 {sample}）：单段过密易导致模型自动跳拍省略过渡细节，建议精简或放宽时长。"
                 )
-        static_hits = STATIC_DRIFT_PATTERN.findall(pic_text)
+        # A locked camera does not mean the performance in front of it is still.
+        static_subject = re.sub(r"(?:机位|镜头|相机|摄影机)(?:保持|始终)?(?:纹丝不动|完全静止|全程静止|始终静止|静止不动)|整段机位不动", "", pic_text)
+        static_hits = STATIC_DRIFT_PATTERN.findall(static_subject)
         if static_hits and (
             (expected_duration is not None and math.isfinite(expected_duration) and expected_duration >= 3.0)
             or UI_EMPTY_SCREEN_PATTERN.search(pic_text)
         ):
             sample = "、".join(dict.fromkeys(static_hits[:4]))
             risk_warnings.append(
-                f"疑似纯静止长镜（命中 {sample}）：3–5 秒无运动载体易触发视频模型反静止漂移（自行摇镜或塞入无关主体），纯静止 UI/空镜建议优先改本地高清静帧合成，或补充极缓微推/微光呼吸载体。"
+                f"疑似纯静止长镜（命中 {sample}）：区分静止主体与整幅静帧。保留约定的静止或留白，回片查是否有意外漂移，不自行添加动作。"
             )
         warnings.extend(risk_warnings)
 
@@ -652,6 +669,8 @@ def check_prompt_file(
         "file": str(file_path),
         "passed": passed,
         "char_count": total_chars,
+        "utf8_bytes": len(raw),
+        "max_bytes": max_bytes,
         "non_whitespace_char_count": non_ws_chars,
         "max_chars": max_chars,
         "expected_duration": expected_duration,
@@ -741,6 +760,7 @@ def main() -> int:
     )
     parser.add_argument("target", help="提示词文件路径，或在配合 --check-skill 时为 Skill 目录路径")
     parser.add_argument("--duration", type=float, default=None, help="完整时间轴目标时长或源片时长（秒）")
+    parser.add_argument("--max-bytes", type=int, help="净稿文件的 UTF-8 字节上限，含空格与原始换行")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
     parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
@@ -764,6 +784,8 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
+    if args.max_bytes is not None and (args.max_bytes <= 0 or args.check_skill):
+        parser.error("--max-bytes 仅适用于提示词，须填正整数")
     if args.fail_on_review and not args.motion:
         parser.error("--fail-on-review 需要 --motion")
     if args.motion and (args.source_ranges or args.check_skill):
@@ -787,6 +809,7 @@ def main() -> int:
             target_path,
             expected_duration=args.duration,
             max_chars=args.max_chars,
+            max_bytes=args.max_bytes,
             clean_mode=args.clean,
             assets=tuple(args.assets) if args.assets is not None else None,
             verbatim=tuple(args.verbatim),
@@ -811,6 +834,8 @@ def main() -> int:
                 f"字符统计：总计 {result['char_count']} 字（非空白 {result['non_whitespace_char_count']} 字）"
                 + (f" / 上限 {result['max_chars']} 字" if result["max_chars"] else "")
             )
+            print(f"UTF-8 文件 {result['utf8_bytes']} 字节" +
+                  (f" / 上限 {args.max_bytes} 字节" if args.max_bytes else ""))
             tl = result["timeline"]
             if tl["segment_count"] > 0:
                 limit_label = "源片时长" if args.source_ranges else "目标"

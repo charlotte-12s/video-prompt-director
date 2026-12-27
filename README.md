@@ -10,6 +10,7 @@
 
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
+- [分题材导演处理](references/genre-direction.md)在同一条片中切换观看目的，处理悬疑广告、固定机位表演、手工教学、纪实素材、舞蹈循环等。
 - [体育动作与竞技镜头](references/sports-direction.md)按实际项目处理身体支撑、传接与空位、竞速参照、动态质感和体育摄影。复杂镜头可结合[生成方式第 7 节](references/input-modes.md)检查画幅、观看顺序和模型控制范围。
 - [原创美术与动态表现](references/style-direction.md)用同一场戏比较画法，检查角色轮廓、空间、色彩与动作能否在小屏保留作品个性。独立作品查雷同，系列保留共性。
 - [画面张力与动作爆发](references/visual-tension.md)分别判断画面强度与观众牵挂。静戏看选择，强动作分开查主体、特效和摄影机。[动作节奏范例](references/action-rhythms.md)提供 11 种完整调度。根据场景借用节奏，保留原有精美质感和华丽身段。
@@ -36,6 +37,8 @@ video-prompt-director/
 ├── agents/openai.yaml                         # Codex UI 元数据与调用策略
 ├── references/
 │   ├── input-modes.md                         # 输入方式、参考素材和台词调度
+│   ├── genre-direction.md                     # 观看目标、混合题材与画幅取舍
+│   ├── story-check.md                         # 同镜、持续时长与首次揭晓的核对方法
 │   ├── visual-story.md                        # 原型与风格、环境与机位、高潮和主题回收
 │   ├── style-direction.md                     # 风格提取、动态表现和媒介迁移
 │   ├── visual-language.md                     # 真人、科幻等影像形式与题材写法
@@ -54,6 +57,8 @@ video-prompt-director/
 │   ├── review-template.md                     # 对照片稿复盘六段结构与模式隔离红线
 │   └── regression-case-luban-mozi.md          # 《鲁班 VS 墨子》回归案例（8 条反例 + 4 条正例本质）
 ├── scripts/
+│   ├── view_checks.py                         # 分镜内的文字依据与可见性风险
+│   ├── motion_checks.py                       # 局部时段、节奏与机位复核
 │   ├── check_take.py                          # 核算成片的事件顺序、时长与声画偏移
 │   ├── compare_revisions.py                   # 对齐两稿事件，检查时长变化与关键短语位置
 │   └── check_prompt.py                        # 确定性校验工具（时间轴 / 字数 / 净稿污染 / 引用检查）
@@ -136,11 +141,16 @@ python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --clip-range 3 8 --
 # 对需要变速的稿件做额外文字复查
 python3 scripts/check_prompt.py tests/sample_c1_scifi_duel_20s_9x16.txt --motion --clean
 
+# 按实际文件计 UTF-8 字节，换行和空格也计入
+python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --clean --max-bytes 32768
+
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
 ```
 
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
+
+用 `--story-check` 核对[同镜交接、首次揭晓与展示时间](references/story-check.md)无需开动作模式。按需选用 same_view、first_show、visible_for。只核对文字与明示时段，实际同框、清晰度和持续时间需要回看。
 
 `--motion` 提示跟拍锁景别、短拍视线冲突和效果掩盖受力等风险。REVIEW 默认返回 0，加 `--fail-on-review` 后返回 3，便于在批量检查时单独复核。指定连打时长可用[连续时段校验](references/story-check.md)里的 continuous 核对各轮衔接，用 speech 对照喊声。回片可用[人工标记](references/take-check.md)核算每轮覆盖、起音落点、画内位移和受力反应的间隔。脚本不自动判断打击感。
 
