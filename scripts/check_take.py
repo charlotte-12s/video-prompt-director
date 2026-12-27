@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import math
+from itertools import groupby
 from fractions import Fraction
 from pathlib import Path
 import sys
@@ -75,6 +76,63 @@ def impact(row, frame, fps, name):
         require(delta >= 0, name+' 反应或分离早于接触，预判动作另记')
         result[k] = dict(frame=at, delay_frames=delta, delay_seconds=round(float(delta/fps),4))
     return ('待核' if unknown else '仅测量'), result
+
+
+def continuous(window, observed, frame, fps, name):
+    """Compare tagged half-open runs with one required, uninterrupted window."""
+    def bounds(pair):
+        require(isinstance(pair, list) and len(pair) == 2, name+' 需要 [起帧, 结束帧]，含起不含止')
+        a, b = frame(pair[0]), frame(pair[1], True)
+        require(a < b, name+' 区间需正长')
+        return a, b
+
+    start, stop = bounds(window)
+    result = dict(window=window, target_frames=stop-start)
+    if observed is None:
+        return '待核', result
+    require(isinstance(observed, list), name+' observed 需要连续段列表或 null')
+    runs = []
+    for pair in observed:
+        a, b = bounds(pair)
+        require(not runs or a >= runs[-1][1], name+' 连续段须有序且不能重叠')
+        if runs and a == runs[-1][1]:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    clipped = [[max(start,a), min(stop,b)] for a,b in runs if a < stop and b > start]
+    missing = []
+    cursor = start
+    for a,b in clipped:
+        if cursor < a:
+            missing.append([cursor,a])
+        cursor = b
+    if cursor < stop:
+        missing.append([cursor, stop])
+
+    def size(span):
+        return span[1]-span[0]
+
+    longest = max(runs, key=size, default=None)
+    length = size(longest) if longest else 0
+    result.update(runs=runs, total_frames=sum(map(size, runs)),
+                  longest_run=longest, longest_frames=length,
+                  longest_seconds=round(float(length/fps), 4),
+                  covered_frames=sum(map(size, clipped)),
+                  longest_in_window=max(map(size, clipped), default=0),
+                  uncovered=missing, uncovered_frames=sum(map(size, missing)))
+    return ('偏离' if missing else '标记相符'), result
+
+
+def cadence_runs(points, gaps):
+    """Runs of at least three identical intervals, not a quality verdict."""
+    at, runs = 0, []
+    for step, group in groupby(gaps):
+        count = sum(1 for _ in group)
+        if count >= 3:
+            runs.append(dict(start=points[at], last=points[at+count],
+                             interval_frames=step, intervals=count))
+        at += count
+    return runs
 
 
 def audit(data, video=None):
@@ -157,6 +215,10 @@ def audit(data, video=None):
         elif kind == 'impact':
             keys.update(('contact','local','balance','release'))
             state, details = impact(row, frame, fps, name)
+        elif kind == 'continuous':
+            keys.update(('window','observed'))
+            require('observed' in row, name+' 未填 observed，无法判断是否已观察')
+            state, details = continuous(row['window'], actual, frame, fps, name)
         elif kind == 'cadence':
             keys.add('observed')
             require('observed' in row, name+' 未填 observed，无法判断是否已观察')
@@ -169,7 +231,8 @@ def audit(data, video=None):
                 gaps = [b-a for a,b in zip(points,points[1:])]
                 require(all(n > 0 for n in gaps), name+' 事件起帧须严格递增')
                 details = dict(observed=points, interval_frames=gaps,
-                               interval_seconds=[round(float(n/fps),4) for n in gaps])
+                               interval_seconds=[round(float(n/fps),4) for n in gaps],
+                               equal_runs=cadence_runs(points, gaps))
         elif kind in ('span','offset'):
             keys.update(('start','end','min_frames','max_frames'))
             a,b = row['start'],row['end']

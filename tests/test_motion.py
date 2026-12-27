@@ -135,3 +135,47 @@ class Motion(unittest.TestCase):
         groups = self.check(t)["timeline"]["segments"][0]["beats"]
         self.assertEqual([(b["start"],b["end"]) for b in groups],[(0,1.5),(1.5,3.5),(3.5,5)])
         self.check(TEXT.replace("第3秒半，","第3秒半至5秒，"),SPEC)
+
+    def test_first_and_next_hit_do_not_share_the_frame_with_an_insert(self):
+        t = '0–4秒｜攻防\n第0秒，首拳撞盾。\n远处铜钟坠入海里，后拳贴着盾沿抢入。\n第2秒，扭肩冲出。'
+        r = self.check(t)
+        self.assertTrue(r['passed'] and r['review_required'])
+        self.assertIn('0–2秒',r['risk_warnings'][0])
+        self.assertFalse(self.check(t,flags=('--clean',))['review_required'])
+        for cue in ['钟响从身后传来','铜钟落地声','不要切到落地特写','她喊「远处铜钟坠入海里」']:
+            self.assertFalse(self.check(t.replace('远处铜钟坠入海里',cue))['review_required'])
+
+    def test_camera_movement_is_not_actor_displacement(self):
+        for t in ('镜头推进，两人原地伸臂。','他蹬地冲刺，机位绕行一整圈。'):
+            self.assertTrue(self.check(t)['review_required'])
+        for t in ('镜头推进，避免原地伸臂。','转盘绕行一圈，小车越过白线。',
+                  '整圈环绕。镜头提前停在木桩侧，他再蹬地冲刺。'):
+            self.assertFalse(self.check(t)['review_required'])
+
+    def test_contact_needs_a_recipient(self):
+        x = '0–4秒｜两轮连打，拳面撞上臂甲，金光炸开。'
+        self.assertTrue(self.check(x)['review_required'])
+        self.assertFalse(self.check(x+'臂甲内折，肩膀跟着偏转。')['review_required'])
+
+    def test_face_and_beam_compete_within_one_beat(self):
+        x = '0–6秒｜反击\n第0秒，镜头抬到侧脸。\n掌心光束连着盾心。'
+        self.assertTrue(self.check(x)['review_required'])
+        self.assertFalse(self.check(x+'侧脸落在光束下方。')['review_required'])
+        self.assertFalse(self.check(x.replace('掌心','第3秒，掌心'))['review_required'])
+        self.assertFalse(self.check('眼睛射出一道光束。')['review_required'])
+
+    def test_explicit_gap_between_rounds(self):
+        x = '0–4秒｜追击\n第0至1秒，连打压低护腕。第2至4秒，连打逼退两步。'
+        self.assertIn('1–2秒',self.check(x)['risk_warnings'][0])
+        self.assertFalse(self.check(x.replace('0至1','0至2'))['review_required'])
+
+    def test_consequences_cannot_be_replaced_by_a_title_or_an_earlier_mention(self):
+        t = ('0–6秒｜红衣撞进缆绳，铜甲压弯护栏\n第0秒，第一轮。挡住第一拳，盾沿翘起，后拳贴盾底抢入。'
+             '第2秒，第二轮。肩膀挤进盾下，靴跟滑出白线。第4秒，红衣撞进缆绳，铜甲压弯护栏。')
+        spec = {'events':[
+            dict(name='接续',segment=1,window=[0,2],require=['盾沿翘起'],order=['挡住第一拳','盾沿翘起','后拳贴盾底抢入']),
+            dict(name='换步',segment=1,window=[2,4],require=['靴跟滑出白线']),
+            dict(name='离场',segment=1,window=[4,6],require=['红衣撞进缆绳','铜甲压弯护栏'])]}
+        self.check(t,spec)
+        for word in ['后拳贴盾底抢入','靴跟滑出白线','第4秒，红衣撞进缆绳']:
+            self.check(t.replace(word,'第4秒，他们' if word.startswith('第') else '加速'),spec,rc=1)

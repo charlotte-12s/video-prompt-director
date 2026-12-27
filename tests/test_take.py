@@ -131,3 +131,63 @@ class Evidence(unittest.TestCase):
         for b in (9,False,240):
             with self.assertRaises(ValueError):
                 self.verify(type='impact',contact=10,local=10,balance=b,release=20)
+
+    def test_cumulative_duration_does_not_imply_continuity(self):
+        r = self.verify(type='continuous',window=[30,90],observed=[[24,36],[51,99]])
+        self.assertEqual(r['state'], '偏离')
+        self.assertEqual(r['total_frames'], r['target_frames'])
+        self.assertEqual(r['longest_frames'], 48)
+        self.assertEqual(r['longest_seconds'], 2.002)
+        self.assertEqual(r['longest_in_window'], 39)
+        self.assertEqual(r['covered_frames'], 45)
+        self.assertEqual(r['uncovered'], [[36,51]])
+        self.assertEqual(r['uncovered_frames'],15)
+
+    def test_contiguous_camera_change_and_last_frame(self):
+        marks = [[30,42],[42,87],[87,240]]
+        r = self.verify(type='continuous',window=[40,240],observed=marks)
+        self.assertEqual(r['state'], '标记相符')
+        self.assertEqual(r['longest_run'],[30,240])
+        self.assertEqual(r['longest_in_window'],200)
+        self.assertEqual(r['uncovered'],[])
+        self.assertEqual(marks[0],[30,42])
+
+    def test_unseen_is_not_absent(self):
+        r = self.verify(type='continuous', window=[10,30], observed=None)
+        self.assertEqual(r['state'],'待核')
+        self.assertNotIn('covered_frames',r)
+        for segments in ([], [[0,10],[30,90]]):
+            r = self.verify(type='continuous', window=[10,30], observed=segments)
+            self.assertEqual(r['state'],'偏离')
+            self.assertEqual(r['uncovered'],[[10,30]])
+            self.assertEqual(r['longest_in_window'],0)
+
+    def test_malformed_run_data(self):
+        for bad in [False, 1, [False,2],[2,2],[-1,3],[8,7],[7,241],[1,4,9],[None,10]]:
+            with self.subTest(pair=bad):
+                with self.assertRaises(ValueError):
+                    self.verify(type='continuous',window=bad,observed=None)
+                with self.assertRaises(ValueError):
+                    self.verify(type='continuous',window=[0,10],observed=[bad])
+        for bad in [['z'],[[1,3],[2,4]],[[5,9],[0,3]],'']:
+            with self.assertRaises(ValueError):
+                self.verify(type='continuous',window=[0,10],observed=bad)
+        with self.assertRaises(ValueError):
+            self.verify(type='continuous',window=[0,30])
+
+    def test_compare_coverage_to_independent_count(self):
+        # All 256 occupancy patterns, including truncated starts and ends.
+        for mask in range(256):
+            marks = [[i,i+1] for i in range(8) if mask & (1 << i)]
+            r = self.verify(type='continuous',window=[1,7],observed=marks)
+            target = ''.join('1' if mask & (1 << i) else '0' for i in range(1,7))
+            self.assertEqual(r['covered_frames'],target.count('1'))
+            self.assertEqual(r['uncovered_frames'],target.count('0'))
+            self.assertEqual(r['longest_in_window'],max(map(len,target.split('0'))))
+            self.assertEqual(r['state']=='标记相符','0' not in target)
+
+    def test_even_run_inside_irregular_phrase(self):
+        r = self.verify(type='cadence',observed=[1,7,10,13,16,19,24,27])
+        self.assertEqual(r['state'],'仅测量')
+        self.assertEqual(r['equal_runs'],[dict(start=7,last=19,interval_frames=3,intervals=4)])
+        self.assertFalse(self.verify(type='cadence',observed=[0,5,10,13,18])['equal_runs'])

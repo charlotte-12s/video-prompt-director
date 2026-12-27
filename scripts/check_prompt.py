@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
-    from .motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes
+    from .motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes, focus_warnings
 else:
-    from motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes
+    from motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes, focus_warnings
 
 
 @dataclass
@@ -565,6 +565,8 @@ def check_prompt_file(
             pre = [(n,l) for n,l in picture_lines(text) if n < top]
             notices.extend(camera_warnings(pre, "全局说明" if shots else "正文",
                                            None if shots else expected_duration))
+            if not shots:
+                notices.extend(focus_warnings(pre, "正文"))
         groups = [list(segment_lines(lines, shots, i)) for i in range(len(shots))]
         if motion:
             notices.extend(repeated_routes(groups))
@@ -589,6 +591,7 @@ def check_prompt_file(
         "errors": errors,
         "warnings": warnings,
         "risk_warnings": risk_warnings,
+        "review_required": bool(motion and risk_warnings),
         "note": "本脚本仅执行文本与时间轴检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
     }
     return passed, result
@@ -673,7 +676,7 @@ def main() -> int:
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
     parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
     parser.add_argument("--motion", action="store_true",
-                        help="需要变速时，提示等速、跟拍锁构图、反应过迟与短时多焦点等文字风险")
+                        help="需要变速时，提示等速、跟拍锁构图、首拳断档、受力、光路与短时多焦点等文字风险")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
@@ -727,7 +730,7 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         status = "PASS" if passed else "FAIL"
-        if passed and args.motion and result["risk_warnings"]:
+        if passed and result.get("review_required"):
             status = "REVIEW"
         print(f"[{status}] {target_path}")
         if not args.check_skill:
