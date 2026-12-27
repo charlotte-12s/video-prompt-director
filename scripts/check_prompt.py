@@ -11,7 +11,7 @@ video-prompt-director 确定性校验脚本。
 6. 可选的分段时长、文本行数和非空白字符分布
 7. 按给定单次时长范围，提示逐段独立生成的素材需求
 8. 按独立核对表检查引号对白、发声提示与指定段落、镜内区间的原文
-9. 可选的局部密度、等速跟随与运镜冲突提示
+9. 可选的局部密度、等速跟随、运镜冲突、重复强闪与画风冲突提示
 
 明确限制：本脚本不评估画面美感、打击感、物理合理性或实际成片效果。
 """
@@ -29,10 +29,12 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
+    from .effect_checks import effect_warnings
     from .view_checks import verify_view
     from .motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
 else:
+    from effect_checks import effect_warnings
     from view_checks import verify_view
     from motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
@@ -639,7 +641,7 @@ def check_prompt_file(
     if (motion or clean_mode or check_risks) and not source_ranges:
         lines = text.splitlines()
         shots = timeline_info["segments"]
-        notices = []
+        notices = effect_warnings(picture_lines(text), shots)
         if motion:
             if not protected:
                 duration_cue = RUSH_DURATION.search(action_text(picture_lines(text)))
@@ -763,7 +765,7 @@ def main() -> int:
     parser.add_argument("--max-bytes", type=int, help="净稿文件的 UTF-8 字节上限，含空格与原始换行")
     parser.add_argument("--max-chars", type=int, default=None, help="提示词最大字符上限")
     parser.add_argument("--clean", action="store_true", help="启用净稿元信息污染、越界声明与实拍高危风险检查")
-    parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
+    parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、密度、纯静止、反复强闪及画风明暗冲突")
     parser.add_argument("--motion", action="store_true",
                         help="需要变速时，提示等速、跟拍锁构图、首拳断档、受力、光路与短时多焦点等文字风险")
     parser.add_argument("--fail-on-review", action="store_true",

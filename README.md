@@ -11,6 +11,7 @@
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
 - [动漫导演](references/animation-direction.md)从关键姿态与人物习惯编排动作，对比主效果的两种画法，逐对象复核作用与交接，再从实际机位预演。
+- [特效导演](references/effects-direction.md)按用途处理发端、形态、运动、照明与余波，分开设计碰撞、反制和范围。跨集可用[系列对照表](references/series-effects.md)比对固定特征与本次安排。净稿风险检查提示重复强闪、媒介和明暗冲突。
 - [分题材导演处理](references/genre-direction.md)在同一条片中切换观看目的，处理悬疑广告、固定机位表演、手工教学、纪实素材、舞蹈循环等。
 - [体育动作与竞技镜头](references/sports-direction.md)按实际项目处理身体支撑、传接与空位、竞速参照、动态质感和体育摄影。复杂镜头可结合[生成方式第 7 节](references/input-modes.md)检查画幅、观看顺序和模型控制范围。
 - [原创美术与动态表现](references/style-direction.md)用同一场戏比较画法，检查角色轮廓、空间、色彩与动作能否在小屏保留作品个性。独立作品查雷同，系列保留共性。
@@ -61,6 +62,8 @@ video-prompt-director/
 ├── scripts/
 │   ├── view_checks.py                         # 分镜内的文字依据与可见性风险
 │   ├── motion_checks.py                       # 局部时段、节奏与机位复核
+│   ├── effect_checks.py                       # 强闪、媒介与明暗提示
+│   ├── check_series.py                        # 只读比对项目提供的系列记录
 │   ├── check_take.py                          # 核算成片的事件顺序、时长与声画偏移
 │   ├── compare_revisions.py                   # 对齐两稿事件，检查时长变化与关键短语位置
 │   └── check_prompt.py                        # 确定性校验工具（时间轴 / 字数 / 净稿污染 / 引用检查）

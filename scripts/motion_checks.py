@@ -126,7 +126,11 @@ def camera_warnings(pairs, label, duration=None, *, local_only=False):
         warnings.extend(framing_warnings(pairs, label))
     # Only for an explicitly requested contrast in speed. A choice can be intentional.
     even = finds(EVEN)
-    if even and not local_only:
+    # Explicit non-combat loops may require uniform motion across their seam.
+    loop = (all(re.search(r"无缝循环|匀速(?:往返|旋转|移动)[，, ]*循环|循环播放", part)
+                for part in re.split(r"[。！？；\n]", body) if EVEN.search(part))
+            and not (BARRAGE.search(body) or EXCHANGE.search(body) or SPRINT.search(body)))
+    if even and not local_only and not loop:
         warnings.append(f"{label}有等速或等拍指令「{even[0]}」。核对它是局部对照还是贯穿主动作")
     sync = finds(SYNC)
     if sync and not local_only:
