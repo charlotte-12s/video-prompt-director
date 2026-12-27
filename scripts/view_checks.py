@@ -54,6 +54,46 @@ def matches_chain(text, pattern):
     return True
 
 
+# Each named cue begins a separate clause. This prevents accepting 甲's
+# action from 木甲, or a name in the object position of another actor's line.
+_CLAUSE = re.compile(r"[，。、；！？：｜|,;!?:.\n]")
+_EXTRA_QUOTES = re.compile(r'"[^"\n]*"|『[^』\n]*』')
+
+
+def check_interaction(label, relation, views, required, chain, errors):
+    """Check authored literal cues in a shared view, without guessing agency."""
+    def valid(s):
+        return isinstance(s, str) and bool(s.strip()) and not _CLAUSE.search(s)
+
+    if not isinstance(relation, dict) or not relation or any(
+        not valid(name) or not isinstance(actions, list) or not actions
+        or not all(valid(a) for a in actions) for name, actions in relation.items()
+    ):
+        errors.append(f"{label} interaction 须按对象给出非空动作列表，姓名和动作写在同一分句")
+        return
+
+    cues = {name: tuple(name + act for act in actions) for name, actions in relation.items()}
+    seen = set()
+    for body in views:
+        clauses = [part.strip() for part in _CLAUSE.split(body) if part.strip()]
+        found = set()
+        for clause in clauses:
+            owners = [name for name, prefixes in cues.items() if clause.startswith(prefixes)]
+            # Ambiguous prefixes must not let two subjects share one cue.
+            if len(owners) == 1:
+                found.add(owners[0])
+        seen.update(found)
+        if (len(found) == len(relation)
+                and all(matches_chain(body, [term]) for term in required)
+                and (chain is None or matches_chain(body, chain))):
+            return
+    absent = [name for name in relation if name not in seen]
+    if absent:
+        errors.append(f"{label}未找到独立动作依据「{'、'.join(absent)}」，核对分句开头的对象、动作和重名歧义")
+    else:
+        errors.append(f"{label}各方动作、约定对象或顺序未在同一取景内同时满足，核对此处换镜与交接")
+
+
 def verify_view(label, event, current, earlier, span, errors):
     chain = event.get('same_view')
     first = event.get('first_show')
@@ -75,9 +115,13 @@ def verify_view(label, event, current, earlier, span, errors):
     if 'same_view' in event:
         if not isinstance(chain, list) or len(chain)<2 or not all(phrase(x) or options(x) for x in chain):
             errors.append(f"{label} same_view 需要至少两处证据，每项填原句或非空等义短语列表")
+            chain = None
         elif not any(matches_chain(view,chain) for view in _BOUNDARY.split(text)):
             why = "明确换镜分开了关键动作" if matches_chain(text,chain) else "未依次找到指定动作或人物"
             errors.append(f"{label}同镜检查未通过，{why}。核对动作归属、原文与视点")
+    if 'interaction' in event:
+        check_interaction(label, event['interaction'], _BOUNDARY.split(_EXTRA_QUOTES.sub(' ', text)),
+                          event['require'], chain, errors)
     if 'first_show' in event:
         if not options(first):
             errors.append(f"{label} first_show 需要非空原句列表")

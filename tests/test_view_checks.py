@@ -98,3 +98,65 @@ class ScreenChecks(unittest.TestCase):
         self.check(body,g)
         for invalid in (2.31,4,0,-1,True,[],None,"1"):
             self.check(body,dict(g,visible_for=invalid),expected=1)
+
+    def test_both_actors_are_needed_besides_their_summons(self):
+        g = dict(segment=1, name='四方', require=['船舷'], interaction={
+            '程绫':['抽绳','拽紧绳头'], '灵鹭':['衔住绳圈'], '安树':['推篙'], '玄鲸':['撑开篙尖']})
+        text = '0–2秒｜船舷一侧，程绫抽绳，安树推篙。灵鹭衔住绳圈，玄鲸撑开篙尖。'
+        self.check(text,g)
+        self.check(text.replace('程绫抽绳，安树推篙','安树推篙，程绫拽紧绳头'),g)
+        for name,action in g['interaction'].items():
+            line = name+action[0]
+            for replacement in (name+'看着', '别人'+action[0], '妹妹转述「'+line+'」'):
+                with self.subTest(name=name,replacement=replacement):
+                    errors=self.check(text.replace(line,replacement),g,expected=1)['errors']
+                    self.assertIn(name,str(errors))
+
+    def test_alternative_spellings_do_not_credit_props_or_narration(self):
+        g = dict(segment=1,name='发力',require=['盾'],interaction={'甲':['拉紧左绳']})
+        for lead in ('木甲拉紧左绳','他提醒甲拉紧左绳','记者说“甲拉紧左绳”','别让甲拉紧左绳',
+                     '没有甲拉紧左绳','不要甲拉紧左绳','旁白说「前面，甲拉紧左绳」','甲并未拉紧左绳',
+                     '有人说"接着，甲拉紧左绳"','有人说"切到雨里，甲拉紧左绳"','她说『镜头中，甲拉紧左绳』'):
+            self.check('0–3秒｜盾牌，'+lead+'。',g,expected=1)
+        self.check('0–3秒｜盾牌，甲拉紧左绳。',g)
+
+    def test_each_role_needs_a_distinct_cue(self):
+        g = dict(segment=1,name='两个身份',require=['白绸'],interaction={'青':['羽接住'], '青羽':['接住']})
+        self.check('0–2秒｜青羽接住白绸。',g,expected=1)
+
+    def test_one_view_includes_object_and_order(self):
+        g = dict(segment=1,name='交接',require=['白灯'],interaction={'云':['松指'],'舟':['接稳']},
+                 same_view=['飞起','落下'])
+        self.check('0–3秒｜白灯飞起，舟接稳。云松指，灯落下。',g)
+        for text in ('白灯飞起，舟接稳。切到舱尾，云松指，灯落下。',
+                     '白灯飞起，云松指，舟接稳。切到岸边，飞起后落下。',
+                     '白灯。切到另一艘船，飞起，云松指，舟接稳，落下。'):
+            self.check('0–3秒｜'+text,g,expected=1)
+        self.check('0–3秒｜白灯飞起，云松指，舟接稳。切到岸边，白灯飞起，舟接稳，云松指，灯落下。',g)
+
+    def test_camera_audio_and_focus_do_not_split_handoff(self):
+        g = dict(segment=1,name='收下',require=['扣件'],interaction={'徒弟':['托住盒底'], '师父':['放开扣件']})
+        for h in ('音轨硬切到雨声。','镜头切换焦点。','不切镜。','他说「切到空镜」。'):
+            self.check('0–3秒｜徒弟托住盒底。'+h+'师父放开扣件。',g)
+        for h in ('切到空镜。','镜头转到另一人。','硬切至特写。','切近景，'):
+            self.check('0–3秒｜徒弟托住盒底。'+h+'师父放开扣件。',g,expected=1)
+
+    def test_role_action_is_local_and_combines_with_other_checks(self):
+        g = dict(segment=2,name='上锁',window=[3,5],require=['锁眼'],first_show=['白点对齐'],
+                 visible_for=2, interaction={'乙':['按住弹片']})
+        t='乙按住弹片。\n0–2秒｜乙按住弹片。\n2–5秒｜第2至3秒，乙按住弹片。第3至5秒，乙按住弹片，锁眼在上，白点对齐。'
+        self.check(t,g)
+        for old,new in [('乙按住弹片，锁眼','甲按住弹片，锁眼'),('0–2秒｜','0–2秒｜白点对齐。'),
+                        ('锁眼在上','锁眼在上，全屏白光完全盖住画面')]:
+            self.check(t.replace(old,new),g,expected=1)
+
+    def test_role_action_needs_a_well_formed_spec(self):
+        for value in ({},None,[],True,{'甲':'张手'},{'甲':[]},{'乙':[3]},{' ':['抽刀']},
+                      {'甲':['  ']},{'甲':['握住，乙拿走']},{'甲，乙':['松手']}):
+            g = dict(segment=1,name='接应',require=['扳手'],interaction=value)
+            self.check('0–2秒｜扳手，甲握住，乙拿走。',g,expected=1)
+
+    def test_story_check_readme_example(self):
+        g = dict(segment=1,name='交棒',require=['接力棒'],interaction={'林远':['托住红端','稳住红端'],'江竹':['抓牢白端']},
+                 same_view=['江竹抓牢白端','林远才松指'])
+        self.check('0–2秒｜交棒\n侧面中景，接力棒压在两手之间。林远托住红端，江竹抓牢白端，林远才松指。',g)

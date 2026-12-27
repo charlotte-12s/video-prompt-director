@@ -152,6 +152,20 @@ class Motion(unittest.TestCase):
                   '整圈环绕。镜头提前停在木桩侧，他再蹬地冲刺。'):
             self.assertFalse(self.check(t)['review_required'])
 
+    def test_from_first_contact_to_release_needs_its_own_window(self):
+        for line in ('首拳触纸到收手正好4.5秒','第一记拳落下至末拳收离共四秒半',
+                     '连续快拳打满3秒','4.5秒快拳'):
+            notes = self.check('0–6秒｜'+line+'。')['risk_warnings']
+            self.assertTrue(any('独立连续时段' in note for note in notes),notes)
+        for line in ('退到墙边用4.5秒','她说「首拳到收手至少4秒」','第4.5秒，快拳收住。'):
+            self.assertFalse(self.check('0–6秒｜'+line)['review_required'])
+
+    def test_malleable_armor_and_a_raised_guard_count_as_reactions(self):
+        line = '0–3秒｜木偶连续快拳，首拳撞上守方臂甲，'
+        for effect in ('肘底挑高双臂','接连砸瘪肩头'):
+            self.assertFalse(self.check(line+effect)['review_required'])
+        self.assertTrue(self.check(line+'两道亮光掠过')['review_required'])
+
     def test_contact_needs_a_recipient(self):
         x = '0–4秒｜两轮连打，拳面撞上臂甲，金光炸开。'
         self.assertTrue(self.check(x)['review_required'])

@@ -10,6 +10,7 @@
 
 [分题材创作与审稿标准](references/creator-profile.md)列出 17 类主要观看目的，并用同一只瓷杯对照真人情感、科幻悬疑、武侠和广告的处理。混合题材根据观众最需要看懂的内容确定主次，允许不同段落切换重点。
 
+- [动漫导演](references/animation-direction.md)从关键姿态与人物习惯编排动作，对比主效果的两种画法，逐对象复核作用与交接，再从实际机位预演。
 - [分题材导演处理](references/genre-direction.md)在同一条片中切换观看目的，处理悬疑广告、固定机位表演、手工教学、纪实素材、舞蹈循环等。
 - [体育动作与竞技镜头](references/sports-direction.md)按实际项目处理身体支撑、传接与空位、竞速参照、动态质感和体育摄影。复杂镜头可结合[生成方式第 7 节](references/input-modes.md)检查画幅、观看顺序和模型控制范围。
 - [原创美术与动态表现](references/style-direction.md)用同一场戏比较画法，检查角色轮廓、空间、色彩与动作能否在小屏保留作品个性。独立作品查雷同，系列保留共性。
@@ -37,6 +38,7 @@ video-prompt-director/
 ├── agents/openai.yaml                         # Codex UI 元数据与调用策略
 ├── references/
 │   ├── input-modes.md                         # 输入方式、参考素材和台词调度
+│   ├── animation-direction.md                 # 原画、角色战法、招式选案和视点预演
 │   ├── genre-direction.md                     # 观看目标、混合题材与画幅取舍
 │   ├── story-check.md                         # 同镜、持续时长与首次揭晓的核对方法
 │   ├── visual-story.md                        # 原型与风格、环境与机位、高潮和主题回收
@@ -150,7 +152,7 @@ python3 scripts/check_prompt.py --check-skill .
 
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。
 
-用 `--story-check` 核对[同镜交接、首次揭晓与展示时间](references/story-check.md)无需开动作模式。按需选用 same_view、first_show、visible_for。只核对文字与明示时段，实际同框、清晰度和持续时间需要回看。
+用 `--story-check` 核对[同镜交接、首次揭晓与展示时间](references/story-check.md)无需开动作模式。按需选用 same_view、interaction、first_show、visible_for。只核对文字与明示时段，实际同框、清晰度和持续时间需要回看。
 
 `--motion` 提示跟拍锁景别、短拍视线冲突和效果掩盖受力等风险。REVIEW 默认返回 0，加 `--fail-on-review` 后返回 3，便于在批量检查时单独复核。指定连打时长可用[连续时段校验](references/story-check.md)里的 continuous 核对各轮衔接，用 speech 对照喊声。回片可用[人工标记](references/take-check.md)核算每轮覆盖、起音落点、画内位移和受力反应的间隔。脚本不自动判断打击感。
 

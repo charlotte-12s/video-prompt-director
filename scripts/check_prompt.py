@@ -265,14 +265,14 @@ def check_story(text, segments, path, errors, warnings, protected=None):
 
     for i, event in enumerate(events, 1):
         if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
-                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts", "speech", "first_show", "same_view", "visible_for"}
+                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts", "speech", "first_show", "same_view", "visible_for", "interaction"}
                 or ("counts" in event and not valid_counts(event["counts"]))
                 or not valid_segment(event["segment"]) or not literal(event["name"])
                 or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
                 or ("speech" in event and event["speech"] != [] and not terms(event["speech"]))
                 or ("order" in event and (len(event["order"]) < 2
                     or len(set(event["order"])) != len(event["order"])))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、speech、first_show、same_view、visible_for、counts（原文到非负整数的映射），order 至少两项且不重复")
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、speech、first_show、same_view、visible_for、interaction、counts（原文到非负整数的映射），order 至少两项且不重复")
             continue
         n = event["segment"]
         pairs = groups[n-1]
@@ -291,7 +291,7 @@ def check_story(text, segments, path, errors, warnings, protected=None):
             pairs = scope[0]
             label += f" {interval[0]:g}–{interval[1]:g}秒"
             timed.setdefault(event["name"], []).append((event, pairs))
-        if {"same_view", "first_show", "visible_for"}.intersection(event):
+        if {"same_view", "first_show", "visible_for", "interaction"}.intersection(event):
             earlier = [row for group in groups[:n-1] for row in group]
             if "window" in event:
                 # The prefix before the first beat and earlier beats may share a line.
