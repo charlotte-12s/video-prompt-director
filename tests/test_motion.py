@@ -179,3 +179,77 @@ class Motion(unittest.TestCase):
         self.check(t,spec)
         for word in ['后拳贴盾底抢入','靴跟滑出白线','第4秒，红衣撞进缆绳']:
             self.check(t.replace(word,'第4秒，他们' if word.startswith('第') else '加速'),spec,rc=1)
+
+    def test_protected_exchange_text_and_voice(self):
+        draft = ("0–6秒｜桥上\n第0至2秒，首拳抵腕，甲喊「今だ！」短拳接连挑起盾边，露出肋侧。\n"
+                 "第2至4.5秒，后拳沿肋侧连续抢入，守方以肩顶住。追者腰带越过桥缝，连打收短回程，盾底铆钉弹出。\n"
+                 "第4.5至6秒，盾面回扫，追者下潜，终拳托中露出的钉孔。")
+        a = dict(segment=1, name="破架", window=[0,2], require=["挑起盾边"],
+                 order=["首拳抵腕","甲喊","露出肋侧"], speech=["今だ！"])
+        b = dict(segment=1, name="追打", window=[2,4.5], require=["收短回程"],
+                 order=["沿肋侧","腰带越过桥缝","铆钉弹出"])
+        requirement = dict(name="压制",window=[0,4.5],min_seconds=4.5,events=["破架","追打"],
+                           exclude=["盾面回扫","终拳托中"])
+        spec = dict(events=[a,b], quotes="「」", continuous=[requirement])
+        strict = ("--motion","--fail-on-review")
+        self.check(draft, spec, flags=strict)
+        self.check(draft.replace("。\n","。"),spec,flags=strict)
+        for x,y in [("首拳抵腕，甲喊「今だ！」","甲喊「今だ！」首拳抵腕，"),
+                    ("铆钉弹出","光芒四射"),("腰带越过桥缝","禁止腰带越过桥缝"),
+                    ("沿肋侧","「沿肋侧」"),("挑起盾边","猛击"),
+                    ("铆钉弹出","铆钉弹出，盾面回扫"),("甲喊「今だ！」","甲喊")]:
+            with self.subTest(x=x,y=y):
+                self.check(draft.replace(x,y),spec,rc=1)
+        self.check(draft.replace("第2至","第2.2至"),
+                   dict(spec,events=[a,dict(b,window=[2.2,4.5])]),rc=1)
+        self.check(draft.replace("4.5","3.5"),dict(spec,events=[a,dict(b,window=[2,3.5])],
+                   continuous=[dict(requirement,window=[0,3.5])]),rc=1)
+        self.check(draft,dict(spec,events=[a,b,b]),rc=1)
+        self.check(draft,dict(spec,events=[a,dict(b,order=[])]),rc=1)
+        for defect in [dict(min_seconds=False),dict(min_seconds=0),dict(window=[0,0]),
+                       dict(events=["追打","破架"]),dict(events=["破架"]),dict(events=["破架","破架"]),
+                       dict(events=["破架","不存在"]),dict(exclude="回扫"),dict(event=["追打"])]:
+            self.check(draft,dict(spec,continuous=[dict(requirement,**defect)]),rc=1)
+
+    def test_protected_across_shots_and_decimal_boundary(self):
+        story = dict(events=[
+            dict(segment=1,name="挡",window=[0.1,0.2],require=["抵"],order=["抵","弹"]),
+            dict(segment=2,name="接",window=[0.2,0.3],require=["钻"],order=["钻","退"])],
+            continuous=[dict(name="不中断",window=[0.1,0.3],min_seconds=0.2,events=["挡","接"])])
+        self.check("0–0.2秒｜甲\n第0.1秒，抵腕回弹。\n0.2–1秒｜乙\n第0.2至0.3秒，钻入逼退。",story)
+
+    def test_short_low_density_takeover(self):
+        draft = ("0–5秒｜贴身\n第0至2.5秒，连打压低护腕，截回半臂，长摆荡开反扑，追击越过门槛。"
+                 "第2.5至3.5秒，回扫，下潜，三环暴转。第3.5至5秒，升龙拳冲入云层。")
+        result = self.check(draft, flags=("--motion","--fail-on-review"),rc=3)
+        self.assertTrue(result["passed"] and result["review_required"])
+        self.assertTrue(any("0–2.5秒" in w for w in result["risk_warnings"]))
+        self.assertTrue(any("2.5–3.5秒" in w for w in result["risk_warnings"]))
+        self.assertFalse(self.check(draft,flags=("--clean",))["review_required"])
+        self.check(draft.replace("截回半臂，长摆荡开反扑，","").replace("回扫，下潜，三环暴转","双肩前扣"),
+                   flags=("--motion","--fail-on-review"))
+
+    def test_orbit_across_beats_and_chasing_with_no_distance(self):
+        bad = "0–3秒｜追入\n第0秒，追者蹬离，机位沿外弧绕向背后。第1秒，镜头完成360度环绕，机位先刹住。"
+        self.assertTrue(self.check(bad)["review_required"])
+        self.assertFalse(self.check(bad.replace("追者蹬离","追者俯身"))["review_required"])
+        for draft in ["镜头急推，他突然冲刺，速度线飞掠。","连打拳影不断，守方纹丝不动，墙壁崩开。","连打拳影铺开，盾牌炸开金光。","连打后停手，单拍落地，反击。"]:
+            self.assertTrue(self.check(draft)["review_required"])
+        for draft in ["镜头急推，他全速冲刺，腰带越过门槛。","连打让护腕内折，拳影铺开。","她说「连打后停手」",
+                      "避免连打后停手，侧身迎进。","连打骤收，回扫后蓄力。"]:
+            self.assertFalse(self.check(draft)["review_required"])
+
+    def test_declared_duration_and_interruptions_without_a_repeat_of_the_label(self):
+        draft = "连续追打4.5秒。\n0–5秒｜擂台\n第0至4.5秒，短拳挤入。后靴离开白线。"
+        flags = ("--motion","--fail-on-review")
+        spec = dict(events=[dict(segment=1,name="追",window=[0,4.5],require=["白线"],
+                                 order=["短拳","后靴"],speech=[])],
+                    continuous=[dict(name="追打",window=[0,4.5],min_seconds=4.5,events=["追"])])
+        self.check(draft, flags=flags,rc=3)
+        self.check(draft.replace("连续追打4.5秒","四秒半连续可见的双拳攻防"),flags=flags,rc=3)
+        self.check(draft, spec, flags=flags)
+        self.check(draft+"甲喊“停手！”",spec,flags=flags,rc=1)
+        for insert in ["两人中途停手一秒，再继续。","暂停交手。","退回原位。"]:
+            self.check(draft.replace("后靴",insert+"后靴"),spec,flags=flags,rc=3)
+        for insert in ["不停手。","不要停手。","没有停手。","观众喊「停手！」","拳风未停。"]:
+            self.check(draft.replace("后靴",insert+"后靴"),spec,flags=flags)

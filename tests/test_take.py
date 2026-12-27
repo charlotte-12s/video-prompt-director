@@ -191,3 +191,55 @@ class Evidence(unittest.TestCase):
         self.assertEqual(r['state'],'仅测量')
         self.assertEqual(r['equal_runs'],[dict(start=7,last=19,interval_frames=3,intervals=4)])
         self.assertFalse(self.verify(type='cadence',observed=[0,5,10,13,18])['equal_runs'])
+
+    def test_24fps_rush_regression(self):
+        # Manually tagged short take. Start is nearly on time, following phase absent.
+        data = dict(frames=1081, fps=24, checks=[
+            dict(name="连打",type="continuous",window=[834,942],splits=[882],observed=[[835,876]]),
+            dict(name="终击",type="cue",target_seconds=40.25,observed=904)])
+        r, last = audit(data)
+        self.assertEqual(r["state"],"偏离")
+        self.assertEqual((r["start_gap_frames"],r["end_gap_frames"],r["internal_gap_frames"]),(1,66,0))
+        self.assertEqual((r["target_seconds"],r["longest_seconds"],r["longest_shortfall_frames"]),(4.5,1.7083,67))
+        self.assertEqual([x["covered_frames"] for x in r["slices"]],[41,0])
+        self.assertEqual(r["coverage_percent"],37.96)
+        self.assertEqual(last["delta_frames"],-62)
+
+    def test_separate_truncation_shift_and_interruption(self):
+        def check(runs):
+            return self.verify(type="continuous",window=[10,70],splits=[40],observed=runs)
+        late = check([[20,80]])
+        self.assertEqual((late["start_gap_frames"],late["longest_shortfall_frames"]),(10,0))
+        mid = check([[10,35],[45,70]])
+        self.assertEqual(mid["internal_gap_frames"],10)
+        self.assertEqual([s["missing_frames"] for s in mid["slices"]],[5,5])
+        for t in [[],[[0,10]]]:
+            self.assertNotIn("start_gap_frames",check(t))
+            self.assertEqual(check(t)["uncovered_frames"],60)
+        self.assertNotIn("coverage_percent",check(None))
+        for bad in [[0],[10],[70],[30,30],[40,20],[-1],[True],False,None]:
+            with self.assertRaises(ValueError):
+                self.verify(type="continuous",window=[10,70],observed=[],splits=bad)
+
+    def test_voice_onset_and_overlap(self):
+        def check(voice):
+            return self.verify(type="continuous",window=[10,70],observed=[[10,70]],voice=voice)
+        self.assertEqual(check([0,10])["voice_overlap"]["covered_frames"],0)
+        self.assertEqual(check([5,20])["state"],"偏离")
+        self.assertEqual(check([5,20])["voice_overlap"]["covered_frames"],10)
+        self.assertEqual(check([10,20])["state"],"标记相符")
+        self.assertEqual(check([69,90])["voice_overlap"]["covered_frames"],1)
+        self.assertEqual(check([70,80])["state"],"偏离")
+        self.assertEqual(check(None)["state"],"待核")
+
+    def test_camera_pan_and_zoom(self):
+        rows = [[0,0,20,80],[3,10,50,170],[6,20,100,180]]
+        def check(other):
+            return self.verify(type="track",observed=rows,second_landmark=other)
+        r = check([100,210,220])["relative_to_span"]
+        self.assertEqual(r["a_step"],[0,0.2])
+        self.assertEqual(r["b_step"],[0,0])
+        self.assertEqual(r["gap_step"],[0,-0.2])
+        for bad in [[100,210],[0,100,220],[-10,0,220],[100,None,220]]:
+            with self.assertRaises(ValueError):
+                check(bad)

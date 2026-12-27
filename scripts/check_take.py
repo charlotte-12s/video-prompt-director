@@ -34,7 +34,7 @@ def kana(value):
     return ''.join(out)
 
 
-def track(samples, frame, fps, name):
+def track(samples, frame, fps, name, second_landmark=None):
     """One comparable, uninterrupted view. Horizontal or vertical coordinates on one axis."""
     require(isinstance(samples, list) and len(samples) >= 3,
             name+' 至少三次取样，每行填帧号、地标、甲、乙在同一轴上的位置')
@@ -54,11 +54,28 @@ def track(samples, frame, fps, name):
         return difference(xs[1:], xs[:-1])
 
     gaps = difference(right,left)
-    return dict(sample_frames=positions, step_frames=steps[0], step_seconds=round(float(steps[0]/fps),4),
+    result = dict(sample_frames=positions, step_frames=steps[0], step_seconds=round(float(steps[0]/fps),4),
                 landmark_step=changes(mark), a_step=changes(left), b_step=changes(right),
                 a_relative_step=changes(difference(left,mark)),
                 b_relative_step=changes(difference(right,mark)), signed_gap=gaps,
                 gap_step=changes(gaps), basis='同轴画内位置，乙减甲为有向间距，不能据此推断三维速度')
+
+    if second_landmark is not None:
+        require(isinstance(second_landmark,list) and len(second_landmark) == len(positions)
+                and all(type(n) in (int,float) and math.isfinite(n) for n in second_landmark),
+                name+' 每帧须给同一第二地标的有限坐标')
+        widths = [b-a for a,b in zip(mark,second_landmark)]
+        require(all(w > 0 for w in widths) or all(w < 0 for w in widths),
+                name+' 两参照重合或换边，请分段取样')
+
+        def relative(xs):
+            return [(x-m)/w for x,m,w in zip(xs,mark,widths)]
+
+        result['relative_to_span'] = dict(landmark_span=widths, a_step=changes(relative(left)),
+                                          b_step=changes(relative(right)),
+                                          gap_step=changes([(b-a)/w for a,b,w in zip(left,right,widths)]),
+                                          basis='同一平面两参照间距为单位，仅近似扣除平移和统一缩放')
+    return result
 
 
 def impact(row, frame, fps, name):
@@ -78,7 +95,10 @@ def impact(row, frame, fps, name):
     return ('待核' if unknown else '仅测量'), result
 
 
-def continuous(window, observed, frame, fps, name):
+_ABSENT = object()
+
+
+def continuous(window, observed, frame, fps, name, splits=(), voice=_ABSENT):
     """Compare tagged half-open runs with one required, uninterrupted window."""
     def bounds(pair):
         require(isinstance(pair, list) and len(pair) == 2, name+' 需要 [起帧, 结束帧]，含起不含止')
@@ -87,7 +107,11 @@ def continuous(window, observed, frame, fps, name):
         return a, b
 
     start, stop = bounds(window)
-    result = dict(window=window, target_frames=stop-start)
+    edges = [start, *(frame(t) for t in splits), stop]
+    require(all(a < b for a,b in zip(edges,edges[1:])), name+' 切分帧须递增并严格落在目标窗内')
+    result = dict(window=window, target_frames=stop-start, target_seconds=round(float((stop-start)/fps),4))
+    if voice is not _ABSENT and voice is not None:
+        bounds(voice)
     if observed is None:
         return '待核', result
     require(isinstance(observed, list), name+' observed 需要连续段列表或 null')
@@ -120,7 +144,27 @@ def continuous(window, observed, frame, fps, name):
                   covered_frames=sum(map(size, clipped)),
                   longest_in_window=max(map(size, clipped), default=0),
                   uncovered=missing, uncovered_frames=sum(map(size, missing)))
-    return ('偏离' if missing else '标记相符'), result
+    # Coverage of a planned phase is a time measurement only. A full phase
+    # can still have the wrong action; verify the actual results with events.
+    def coverage(a,b):
+        lengths = [max(0,min(b,y)-max(a,x)) for x,y in runs]
+        return dict(window=[a,b], covered_frames=sum(lengths),
+                    longest_frames=max(lengths,default=0), missing_frames=b-a-sum(lengths))
+
+    result['coverage_percent'] = round(100*result['covered_frames']/(stop-start),2)
+    result['longest_shortfall_frames'] = max(0, stop-start-length)
+    if splits:
+        result['slices'] = [coverage(a,b) for a,b in zip(edges,edges[1:])]
+    if clipped:
+        result['start_gap_frames'] = clipped[0][0]-start
+        result['end_gap_frames'] = stop-clipped[-1][1]
+        result['internal_gap_frames'] = sum(y-x for (_,x),(y,_) in zip(clipped,clipped[1:]))
+    if voice is not _ABSENT:
+        result['voice_overlap'] = None if voice is None else coverage(*voice)
+        result['voice_starts_in_action'] = None if voice is None else any(a <= voice[0] < b for a,b in runs)
+    if missing or result.get('voice_starts_in_action') is False:
+        return '偏离', result
+    return ('待核' if voice is None else '标记相符'), result
 
 
 def cadence_runs(points, gaps):
@@ -206,19 +250,21 @@ def audit(data, video=None):
             else:
                 state = '标记相符' if expected == kana(actual) else '偏离'
         elif kind == 'track':
-            keys.add('observed')
+            keys.update(('observed','second_landmark'))
             require('observed' in row, name+' 缺少取样或 null')
             if actual is None:
                 state = '待核'
             else:
-                details = track(actual, frame, fps, name)
+                details = track(actual, frame, fps, name, row.get("second_landmark"))
         elif kind == 'impact':
             keys.update(('contact','local','balance','release'))
             state, details = impact(row, frame, fps, name)
         elif kind == 'continuous':
-            keys.update(('window','observed'))
+            keys.update(('window','observed','splits','voice'))
             require('observed' in row, name+' 未填 observed，无法判断是否已观察')
-            state, details = continuous(row['window'], actual, frame, fps, name)
+            splits = row.get('splits', [])
+            require(isinstance(splits,list),name+' splits 应为切分帧列表')
+            state, details = continuous(row['window'], actual, frame, fps, name, splits, row.get('voice', _ABSENT))
         elif kind == 'cadence':
             keys.add('observed')
             require('observed' in row, name+' 未填 observed，无法判断是否已观察')

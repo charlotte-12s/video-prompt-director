@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from fractions import Fraction
 import re
 import sys
 from dataclasses import dataclass
@@ -28,9 +29,11 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
-    from .motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes, focus_warnings
+    from .motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings,
+                                focus_warnings, repeated_routes, review_shot, staging_warnings)
 else:
-    from motion_checks import beat_groups, review_shot, camera_warnings, repeated_routes, focus_warnings
+    from motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings,
+                                focus_warnings, repeated_routes, review_shot, staging_warnings)
 
 
 @dataclass
@@ -178,14 +181,14 @@ def segment_lines(lines, segments, index):
 DIALOGUE = re.compile(r'“([^“”\n]*)”')
 
 
-def check_story(text, segments, path, errors, warnings):
+def check_story(text, segments, path, errors, warnings, protected=None):
     """Check literal cues supplied independently of the draft. Never infer speakers."""
     try:
         spec = json.loads(Path(path).expanduser().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         errors.append(f"无法读取剧情核对表 {path}：{exc}")
         return
-    if not isinstance(spec, dict) or not (set(spec) - {"quotes"}) or set(spec) - {"dialogue", "events", "preamble", "quotes"}:
+    if not isinstance(spec, dict) or not (set(spec) - {"quotes"}) or set(spec) - {"dialogue", "events", "preamble", "quotes", "continuous"}:
         errors.append("剧情核对表须包含 dialogue、events 或 preamble，不接受未知字段")
         return
     quotes = spec.get("quotes", "“”")
@@ -246,28 +249,35 @@ def check_story(text, segments, path, errors, warnings):
         else:
             check_visible("全局说明", list(enumerate(lines[:segments[0]["line"]-1], 1)), pre)
 
+    # Keep the actual timed rows, never a global mention or a segment title.
+    timed = {}
     events = spec.get("events", [])
     if not isinstance(events, list) or ("events" in spec and not events):
         errors.append("events 须为非空数组")
         return
+
+    def valid_window(w):
+        return (isinstance(w, list) and len(w) == 2
+                and all(type(x) in (int, float) and 0 <= x < math.inf for x in w)
+                and w[0] < w[1])
+
     for i, event in enumerate(events, 1):
         if (not isinstance(event, dict) or not {"segment","name","require"} <= set(event)
-                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts"}
+                or set(event) - {"segment", "name", "require", "exclude", "order", "window", "counts", "speech"}
                 or ("counts" in event and not valid_counts(event["counts"]))
                 or not valid_segment(event["segment"]) or not literal(event["name"])
                 or not all(terms(event[k]) for k in ("require", "exclude", "order") if k in event)
+                or ("speech" in event and event["speech"] != [] and not terms(event["speech"]))
                 or ("order" in event and (len(event["order"]) < 2
                     or len(set(event["order"])) != len(event["order"])))):
-            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、counts（原文到非负整数的映射），order 至少两项且不重复")
+            errors.append(f"第{i}个事件需提供有效段号 segment、名称 name 和非空原文列表 require。可选 exclude、window、speech、counts（原文到非负整数的映射），order 至少两项且不重复")
             continue
         n = event["segment"]
         pairs = groups[n-1]
         label = f"第{n}段「{event['name']}」"
         if "window" in event:
             interval = event["window"]
-            if not (isinstance(interval, list) and len(interval) == 2
-                    and all(type(x) in (int, float) and 0 <= x < math.inf for x in interval)
-                    and interval[0] < interval[1]):
+            if not valid_window(interval):
                 errors.append(f"{label}的 window 须为递增的两个非负绝对秒数")
                 continue
             groups_in_shot, issues = beat_groups(pairs, segments[n-1])
@@ -278,7 +288,58 @@ def check_story(text, segments, path, errors, warnings):
                 continue
             pairs = scope[0]
             label += f" {interval[0]:g}–{interval[1]:g}秒"
+            timed.setdefault(event["name"], []).append((event, pairs))
         check_visible(label, pairs, event)
+        if "speech" in event:
+            spoken = [s for _, line in pairs for s in dialogue_re.findall(line)]
+            if spoken != event["speech"]:
+                errors.append(f"{label}本段发声原文或顺序不符，实见{spoken}，核对起音所随的动作")
+
+    # Compare the union of *named* positive action phases to an independent
+    # requirement. Scene length, other events and a repeated heading do not count.
+    if "continuous" in spec:
+        goals = spec["continuous"]
+        if not isinstance(goals, list) or not goals:
+            errors.append("continuous 须为非空数组")
+            return
+        for i, goal in enumerate(goals, 1):
+            if (not isinstance(goal, dict)
+                    or set(goal) - {"name", "window", "min_seconds", "events", "exclude"}
+                    or not literal(goal.get("name")) or not valid_window(goal.get("window"))
+                    or type(goal.get("min_seconds")) not in (int, float)
+                    or not 0 < goal["min_seconds"] < math.inf
+                    or not terms(goal.get("events")) or len(set(goal["events"])) != len(goal["events"])
+                    or ("exclude" in goal and not terms(goal["exclude"]))):
+                errors.append(f"第{i}个 continuous 需要 name、window、正数 min_seconds 和不重复的 events 名称列表，可选 exclude")
+                continue
+            label = f"连续段「{goal['name']}」"
+            start, stop = goal["window"]
+            if Fraction(str(stop))-Fraction(str(start)) < Fraction(str(goal["min_seconds"])):
+                errors.append(f"{label}整窗 {start:g}–{stop:g}秒短于要求的{goal['min_seconds']:g}秒")
+            cursor = start
+            previous_segment = 0
+            for ref in goal["events"]:
+                if len(timed.get(ref, [])) != 1:
+                    errors.append(f"{label}找不到唯一的镜内事件「{ref}」，核对名称和 window")
+                    continue
+                event, pairs = timed[ref][0]
+                a, b = event["window"]
+                if a != cursor or b > stop or event["segment"] < previous_segment:
+                    errors.append(f"{label}「{ref}」{a:g}–{b:g}秒与要求不连续、乱序或超窗，预期从{cursor:g}秒衔接")
+                cursor, previous_segment = b, event["segment"]
+                if protected is not None:
+                    protected.add((previous_segment,a,b))
+                order = event.get("order", [])
+                if not order:
+                    errors.append(f"{label}「{ref}」需用 order 核对出手与受力结果")
+                body = action_text(pairs)
+                if any(word not in body for word in order + event["require"]):
+                    errors.append(f"{label}「{ref}」动作依据缺失或仅见于引语、否定句，请核对正向动作")
+                for term in goal.get("exclude", []):
+                    if term in body:
+                        errors.append(f"{label}「{ref}」{a:g}–{b:g}秒提前出现独立动作「{term}」")
+            if cursor != stop:
+                errors.append(f"{label}结束于{cursor:g}秒，要求连续覆盖至{stop:g}秒")
 
     if "dialogue" not in spec:
         return
@@ -322,6 +383,7 @@ def check_story(text, segments, path, errors, warnings):
                 warnings.append(f"{label}未指定 cue，说话人需人工核对")
             elif not prefix.endswith(item["cue"]):
                 errors.append(f"{label}说话提示与约定「{item['cue']}」不符，请核对归属或改写")
+
 
 
 def add_segment_stats(text: str, timeline: dict) -> None:
@@ -418,11 +480,12 @@ def check_prompt_file(
         ],
     }
 
+    protected = set()
     if story_check is not None:
         if source_ranges:
             errors.append("剧情核对表不适用于源片编辑区间")
         else:
-            check_story(text, timeline_info["segments"], story_check, errors, warnings)
+            check_story(text, timeline_info["segments"], story_check, errors, warnings, protected)
 
     if clip_range is not None:
         if source_ranges:
@@ -561,17 +624,23 @@ def check_prompt_file(
         shots = timeline_info["segments"]
         notices = []
         if motion:
+            if not protected:
+                duration_cue = RUSH_DURATION.search(action_text(picture_lines(text)))
+                if duration_cue:
+                    notices.append(f"「{duration_cue[0]}」未按独立连续时段核对。确认是否为硬要求，"
+                                   "有明确时码时用 --story-check 的 continuous 验证各轮衔接，否则在稿外核算")
             top = shots[0]["line"] if shots else len(lines)+1
             pre = [(n,l) for n,l in picture_lines(text) if n < top]
             notices.extend(camera_warnings(pre, "全局说明" if shots else "正文",
                                            None if shots else expected_duration))
             if not shots:
                 notices.extend(focus_warnings(pre, "正文"))
+                notices.extend(staging_warnings(pre, "正文", expected_duration))
         groups = [list(segment_lines(lines, shots, i)) for i in range(len(shots))]
         if motion:
             notices.extend(repeated_routes(groups))
         for i, (shot, pairs) in enumerate(zip(shots, groups)):
-            beats, notes = review_shot(pairs, shot, i+1, motion)
+            beats, notes = review_shot(pairs, shot, i+1, motion, protected)
             if beats:
                 shot["beats"] = beats
             notices.extend(notes)
@@ -677,6 +746,8 @@ def main() -> int:
     parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、整镜与局部密度、纯静止等风险")
     parser.add_argument("--motion", action="store_true",
                         help="需要变速时，提示等速、跟拍锁构图、首拳断档、受力、光路与短时多焦点等文字风险")
+    parser.add_argument("--fail-on-review", action="store_true",
+                        help="配合 --motion，文字合规但仍需人工复核时退出码 3")
     timeline = parser.add_mutually_exclusive_group()
     timeline.add_argument("--source-ranges", action="store_true", help="只检查源片编辑区间，允许未编辑区间")
     timeline.add_argument("--require-timeline", action="store_true", help="要求可解析时间轴，每段独占一行")
@@ -693,6 +764,8 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
+    if args.fail_on_review and not args.motion:
+        parser.error("--fail-on-review 需要 --motion")
     if args.motion and (args.source_ranges or args.check_skill):
         parser.error("--motion 仅适用于提示词正文")
     if args.story_check and (args.check_skill or args.source_ranges):
@@ -772,6 +845,8 @@ def main() -> int:
         if "note" in result:
             print(f"说明：{result['note']}")
 
+    if passed and args.fail_on_review and result.get("review_required"):
+        return 3
     return 0 if passed else 1
 
 

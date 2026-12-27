@@ -191,13 +191,107 @@ def focus_warnings(rows, label):
     return notes
 
 
-def review_shot(pairs, seg, index, motion):
+# Pressure on the same stretch of screen time, independent of character count.
+# These are prompts to rehearse, not an estimate of what a model can generate.
+STOP_RUSH = re.compile(r"(?:连打|快拳|连击)[^，。！？\n]{0,6}(?:骤收|结束|收住|停下|骤停|收尾|告终)|(?:结束|停止|收住)(?:连打|快拳|连击)")
+COUNTER = re.compile(r"反扑|反打|反攻|反击|回扫|截回|反手横扫|反身出拳")
+RESET = re.compile(r"(?<![不未没别])(?:停手|停拳|停下出拳|中断交手|暂停交手|退回原位|重新摆架|停下来|"
+                   r"暂停连打|停下等|插入特写|切到远景|单拍|转拍|停下攻击|切[到至]观众)")
+FINISH = re.compile(r"终拳|终结拳|升龙拳|最后一拳蓄|拉弓蓄|蓄势|蓄力|冲入云|冲天而起|星爆|击飞|轰飞")
+SHIFT = re.compile(r"换线|变线|长摆|拉长拳|收短回程|缩短回程|拳程骤短|截停|换步|改线|绕到")
+PURSUE = re.compile(r"追上|追进|逼过|追打|追击|蹬进|后滑|滑出|退过|越过|掠过|跨过|冲过")
+GUARD = re.compile(r"护腕|护臂|肩甲|胸甲|交叉腕|黑腕|护胸|肋甲|盾|格挡|守方|对手")
+BODY_MOVES = re.compile(r"(?:髋|腰带|腰扣|胯|躯干|肩头|腰身|胸口|肩线|后脚|脚跟|鞋跟|靴跟|脚底|前脚)"
+                        r"[^，。！？\n]{0,10}(?:越|过|蹬|压|急停|撤|横移|挤|错|撞|让|滑|飘|冲|沉|偏|退|转|跨|离|贴)")
+RHYTHM = re.compile(r"反蹬|受阻|截停|抵住|刹|急停|刚被|变向|转向|换线|只挪|缩短|回程|猛蹬|先.{0,6}再|收短|突然|弹回|先停|骤停")
+GROUND = re.compile(r"门框|门槛|柱边|柱影|墙根|墙缝|边线|白线|枕木|台阶|砖缝|地标|地砖|轨面|桥缝|接缝|台沿|地缝|横梁|绳边|护栏|脚印|栏杆|立柱|标线")
+ACTION_SPRINT = re.compile(r"加速(?:冲锋|冲刺|冲出|突进|扑向|逼近)|疾冲|猛冲|冲刺|急冲|突进|全速冲|暴冲")
+RUSH_FX = re.compile(r"闪光|火花|星环|拳影|残影|震屏|光爆|爆光|光点|光环|金光|火星")
+FIXED = re.compile(r"原地压制|原地格挡|钉住不退|原地练习|练拳|固定靶|站桩练习|原地对练")
+
+
+RUSH_DURATION = re.compile(
+    r"(?<![第至到–—~\d.])(?:\d+(?:\.\d+)?|[一二三四五六七八九十两]+)秒半?"
+    r"(?:的|连续|可见|不停|密集|变速|双拳|拳脚|高速){0,6}(?:连打|追打|连续出拳|攻防|连击)|"
+    r"(?:连打|追打|密集出拳|连续出拳|连击)(?:要|必须|至少|持续|打满|足足|接满|整整|不停|连续|共|达|满|保持|占){0,4}"
+    r"(?:\d+(?:\.\d+)?|[一二三四五六七八九十两]+)秒半?")
+
+
+def live_rush(body):
+    return RAPID.search(STOP_RUSH.sub(" ", body))
+
+
+def staging_warnings(rows, label, duration, protected=False):
+    """Competing changes of intent, and cases where a camera could do all the work."""
+    body = action_text(rows)
+    notes = []
+    if (ACTION_SPRINT.search(body) and (RUSH_CAMERA.search(body) or re.search(r"跟拍|追拍|加速|速度线", body))
+            and not (BODY_MOVES.search(body) or (GROUND.search(body) and (PURSUE.search(body) or RHYTHM.search(body)))
+                     or re.search(r"(?:间距|空隙|距离)[^，。！？\n]{0,7}(?:缩|合|小|消失|收窄)",body))
+            and not (REACH_ONLY.search(body) or re.search(r"瞬移|原地|等速|匀速", body))):
+        notes.append(f"{label}冲刺与推跟或速度词同拍，缺少可辨的起速参照。遮住手臂，"
+                     "用同一处地标比前后两步的躯干位移，接近时让机位先到")
+    if not protected and not live_rush(body):
+        return notes
+    interruption = any(not re.search(r"(?:没有|无需|不曾|并未|不会|不必|不得|从未)$",body[:m.start()])
+                       for m in RESET.finditer(body))
+    if interruption or FINISH.search(body):
+        notes.append(f"{label}连打与停手、转拍或终招共用一段。分清末次收离，"
+                     "核对真正连续的可见交手够不够，蓄势和离场另计")
+    if (re.search(r"(?:守方|对手|受击者|防守者|两人)[^，。！？\n]{0,6}(?:钉在原地|纹丝不动|始终未动|站在原处|身体不动)", body)
+            and (PURSUE.search(body) or RUSH_FX.search(body)) and not FIXED.search(body)):
+        notes.append(f"{label}连续出拳但防守者保持原姿。若要追打，核对支点是否松开。"
+                     "刻意守在原处时，让护腕、肩缝或承力手出现不同变化")
+    elif (RUSH_FX.search(body) and not (RESULT.search(body) or BODY_MOVES.search(body)
+            or re.search(r"滑出|后滑|高举|架偏|压弯|后撤|掀开|压到|错开|退回|沉半|顶开|挑高", body))
+            and not (CONTACT.search(body) or FIXED.search(body))):
+        notes.append(f"{label}快拳和光效可见，未辨出承力变化。去掉拳影，指出先让位的部位和下一拳利用的空隙")
+    if (PURSUE.search(body) and GUARD.search(body) and not FIXED.search(body)
+            and not (GROUND.search(body) or BODY_MOVES.search(body) or RESULT.search(body))):
+        notes.append(f"{label}追打缺少参照。检查守方肩、裤缝或脚跟是否离开旧位置，"
+                     "让追者的下一步赶上它")
+    if duration and duration <= 3 and COUNTER.search(body) and (SHIFT.search(body) or PURSUE.search(body)):
+        extra = "，还有起音" if any(SPEECH.search(s) for _, s in rows) else ""
+        notes.append(f"{label}连打里另有反扑、改线或追步{extra}。试着删去后半轮，"
+                     "若仍能直接回扫接终招，把拦截并入换手，让追步末姿成为终招唯一入口")
+    return notes
+
+
+def adjacent_warnings(windows, index, protected):
+    notes = []
+    beats = [(a, b, action_text(rows)) for a,b,rows in windows]
+    rapid = [(index,a,b) in protected or bool(live_rush(body)) for a,b,body in beats]
+    for i, (a, b, body) in enumerate(beats):
+        left = beats[i-1][2] if i and beats[i-1][1] == a else ""
+        right = beats[i+1][2] if i+1 < len(beats) and beats[i+1][0] == b else ""
+        label = f"第{index}镜 {a:g}–{b:g}秒"
+        # A camera that stops at the END of the orbit cannot restore a lost takeoff.
+        if (ORBIT.search(body) and SPRINT.search(left)
+                and re.search(r"绕向|沿外弧|绕到|环绕|绕拍|转到背|绕行", left)):
+            notes.append(f"{label}整圈运镜可能盖过上一拍的蹬离或突进。"
+                         "让起跳时的支点留在画内，环绕完成后用同一参照接住加速")
+        if (rapid[i] and right and b-a <= 3 and COUNTER.search(body)
+                and COUNTER.search(right) and not rapid[i+1]):
+            notes.append(f"{label}连打中和收离后各有一次反扑，可能提前转入收尾。"
+                         "核对两次是否各有必要，后一次须由最后一串造成的新失守触发")
+        if (b-a <= 1.25 and left and rapid[i-1] and COUNTER.search(body) and
+                re.search(r"下潜|闪躲|闪过|避过|避开|躲过|后仰", body)
+                and re.search(r"拉至|蓄|暴转|蹬裂|拉满|锁成|拉弓|摆架|锁死", body)
+                and (FINISH.search(right) or FINISH.search(body))):
+            notes.append(f"{label}紧接连打的短段要回击、闪躲、蓄势再接终招。"
+                         "压成一次借力或把被动蓄能并入先前回拳，别向前借走追打时间")
+    return notes
+
+
+def review_shot(pairs, seg, index, motion, protected=()):
     windows, warnings = beat_groups(pairs, seg)
     stats = []
     if motion:
         warnings.extend(camera_warnings(pairs, f"第{index}镜", seg["end"]-seg["start"]))
         if not windows:
             warnings.extend(focus_warnings(pairs, f"第{index}镜"))
+            warnings.extend(staging_warnings(pairs, f"第{index}镜", seg["end"]-seg["start"]))
+        warnings.extend(adjacent_warnings(windows, index, protected))
         for (_, end, left), (start, _, right) in zip(windows, windows[1:]):
             if end < start and RAPID.search(action_text(left)) and RAPID.search(action_text(right)):
                 warnings.append(f"第{index}镜 {end:g}–{start:g}秒两段连击之间没有动作标记。"
@@ -211,6 +305,7 @@ def review_shot(pairs, seg, index, motion):
             warnings.append(f"{label}镜内局部密度约{rate:.1f}字/秒。复查调机位、台词与动作能否同时看清")
         if motion:
             warnings.extend(focus_warnings(rows, label))
+            warnings.extend(staging_warnings(rows, label, b-a, (index,a,b) in protected))
         if motion and b-a <= 2 < seg["end"]-seg["start"]:
             # Movement and cadence cues were already checked at shot level.
             warnings.extend(camera_warnings(rows, label, b-a, local_only=True))
