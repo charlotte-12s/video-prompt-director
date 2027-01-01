@@ -130,3 +130,22 @@ def effect_warnings(rows, shots):
                                     "核实换媒介是否约定、影响范围和退出点，避免套用异类渲染模板")
                     seen.add("style")
     return warnings
+
+
+# Optional check for a user-selected flat illustration target. Perspective
+# and overlap alone are compatible with hand drawing.
+_VOLUME_CUE = re.compile(
+    r"(?:三维|3D)\s*(?:空间|体积|角色|人物|材质|光影)|三渲二|PBR(?:材质|渲染)|"
+    r"体积光|次表面散射|镜面高光|球面反射|(?:皮肤|面颊|脸部|脸颊).{0,8}(?:柔滑渐变|连续渐变|渐变塑形)", re.I)
+
+
+def flat_art_warnings(rows):
+    for line_no, raw in rows:
+        for part in re.split(r"[。！？；，,]", _positive(raw)):
+            if _LOCAL.search(part) or re.search(r"去掉|删去|消除|避开|远离|杜绝|不含", part):
+                continue
+            cue = _VOLUME_CUE.search(part) or _MEDIA["三维"].search(part)
+            if cue:
+                yield (f"第{line_no}行「{cue[0]}」与纯二维平涂目标可能冲突。"
+                       "用重叠、远近大小和布景错移表达纵深，用轮廓与色块塑造人脸。")
+                break

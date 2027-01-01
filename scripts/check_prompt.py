@@ -29,14 +29,14 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 if __package__:
-    from .effect_checks import effect_warnings
-    from .view_checks import verify_view
-    from .motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
+    from .effect_checks import effect_warnings, flat_art_warnings
+    from .view_checks import reveal_warnings, verify_view
+    from .motion_checks import (fight_warnings, RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
 else:
-    from effect_checks import effect_warnings
-    from view_checks import verify_view
-    from motion_checks import (RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
+    from effect_checks import effect_warnings, flat_art_warnings
+    from view_checks import reveal_warnings, verify_view
+    from motion_checks import (fight_warnings, RUSH_DURATION, action_text, beat_groups, camera_warnings, prefix_rows,
                                 focus_warnings, repeated_routes, review_shot, staging_warnings)
 
 
@@ -452,6 +452,7 @@ def check_prompt_file(
     clip_range: Optional[Tuple[float, float]] = None,
     check_risks: bool = False,
     motion: bool = False,
+    flat_2d: bool = False,
     story_check: Optional[Path] = None,
     max_bytes: Optional[int] = None,
 ) -> Tuple[bool, dict]:
@@ -577,6 +578,7 @@ def check_prompt_file(
                 errors.append(f"净稿污染检查未通过（{reason}）：命中 `{snippet}`")
 
     risk_warnings: List[str] = []
+    reveal_notes = []
     if clean_mode or check_risks:
         pic_text = "\n".join(line for _, line in picture_lines(text))
         neg_hits = NEGATIVE_CUE_PATTERN.findall(pic_text)
@@ -636,12 +638,18 @@ def check_prompt_file(
             )
         warnings.extend(risk_warnings)
 
+    if flat_2d and not motion:
+        errors.append("纯二维检查需配合 --motion")
     if motion and source_ranges:
         errors.append("变速与运镜检查仅用于提示词正文")
     if (motion or clean_mode or check_risks) and not source_ranges:
         lines = text.splitlines()
         shots = timeline_info["segments"]
         notices = effect_warnings(picture_lines(text), shots)
+        if flat_2d:
+            notices.extend(flat_art_warnings(picture_lines(text)))
+        reveal_notes = list(reveal_warnings(picture_lines(text)))
+        notices.extend(reveal_notes)
         if motion:
             if not protected:
                 duration_cue = RUSH_DURATION.search(action_text(picture_lines(text)))
@@ -658,6 +666,7 @@ def check_prompt_file(
         groups = [list(segment_lines(lines, shots, i)) for i in range(len(shots))]
         if motion:
             notices.extend(repeated_routes(groups))
+            notices.extend(fight_warnings(groups, shots))
         for i, (shot, pairs) in enumerate(zip(shots, groups)):
             beats, notes = review_shot(pairs, shot, i+1, motion, protected)
             if beats:
@@ -681,7 +690,7 @@ def check_prompt_file(
         "errors": errors,
         "warnings": warnings,
         "risk_warnings": risk_warnings,
-        "review_required": bool(motion and risk_warnings),
+        "review_required": bool(reveal_notes or (motion and risk_warnings)),
         "note": "本脚本仅执行文本与时间轴检查，不评估画面美感、打击感、物理合理性或实际成片效果。",
     }
     return passed, result
@@ -768,6 +777,8 @@ def main() -> int:
     parser.add_argument("--check-risks", action="store_true", help="检查否定词、时码、画外动作、密度、纯静止、反复强闪及画风明暗冲突")
     parser.add_argument("--motion", action="store_true",
                         help="需要变速时，提示等速、跟拍锁构图、首拳断档、受力、光路与短时多焦点等文字风险")
+    parser.add_argument("--flat-2d", action="store_true",
+                        help="配合 --motion，仅在要求纯二维平涂时排查正向体积渲染指令")
     parser.add_argument("--fail-on-review", action="store_true",
                         help="配合 --motion，文字合规但仍需人工复核时退出码 3")
     timeline = parser.add_mutually_exclusive_group()
@@ -788,6 +799,8 @@ def main() -> int:
 
     if args.max_bytes is not None and (args.max_bytes <= 0 or args.check_skill):
         parser.error("--max-bytes 仅适用于提示词，须填正整数")
+    if args.flat_2d and not args.motion:
+        parser.error("--flat-2d 需要 --motion")
     if args.fail_on_review and not args.motion:
         parser.error("--fail-on-review 需要 --motion")
     if args.motion and (args.source_ranges or args.check_skill):
@@ -821,6 +834,7 @@ def main() -> int:
             clip_range=tuple(args.clip_range) if args.clip_range else None,
             check_risks=args.check_risks,
             motion=args.motion,
+            flat_2d=args.flat_2d,
             story_check=args.story_check,
         )
 

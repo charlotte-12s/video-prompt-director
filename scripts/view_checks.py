@@ -36,6 +36,34 @@ def projection(rows):
     return out
 
 
+_REVEAL_CUT = re.compile(_BOUNDARY.pattern + r"|切(?:正|大|斜)?(?:俯|仰|侧|顶|过肩|全|中|近|远|特写)", re.I)
+_REVEAL = re.compile(
+    r"图穷匕[见現现]|(?:卷底|卷中|夹层|暗格|匣底|盒底|箱底|袖中|袖口内|布下|帘后)"
+    r"[^，。；！？,;\n]{0,12}?(?:露出|显露|现出|显现|露了出来|露出来)")
+_COVER = re.compile(r"(?<!没)(?<!未)(?<!不)(?:遮住|盖住|遮严|裹住|覆盖|挡住|包住|藏在|藏于|紧闭|合拢|严丝合缝)")
+_EXPOSED = re.compile(r"(?<!不)(?<!未)(?:看清|清晰可见|一览无余|摆在明面|露在外面|已经露出|已露出|露出全貌)")
+_UNCOVER = re.compile(r"滚开|滚动|滚过|展开|摊开|抖开|揭开|揭起|掀开|掀起|移开|拉开|打开|滑开|抽开|拨开|退开|翻开|推开|移走|扯下")
+
+
+def reveal_warnings(rows):
+    """Conservative cue for concealed objects. A cue chain never verifies actual visibility."""
+    history = ''
+    for line, body in projection(rows):
+        body = re.sub(r'"[^"\n]*"|『[^』\n]*』', ' ', body)
+        for hit in _REVEAL.finditer(body):
+            # Require evidence after the last cut. Ignore an earlier shot's finished action.
+            prefix = history + body[:hit.start()]
+            start = max((m.end() for m in _REVEAL_CUT.finditer(prefix)), default=0)
+            local = prefix[start:]
+            cover = _COVER.search(local)
+            move = _UNCOVER.search(local, cover.end()) if cover else None
+            if not move or _EXPOSED.search(local, 0, move.start()):
+                yield (f"第{line}行「{hit[0]}」揭晓待核。检查上一镜是否已做完动作、"
+                       "切入首帧是否提前露底。若需现场揭开，交代遮住什么、谁移开遮挡、"
+                       "最先露出哪一部分。若为有意省略或观众先知，按剧本核对人物视线。")
+        history = (history + body + '\n')[-140:]
+
+
 def matches_chain(text, pattern):
     # Earliest possible end leaves the most space for the following evidence.
     start = 0

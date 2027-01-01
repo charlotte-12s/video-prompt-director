@@ -309,6 +309,12 @@ def adjacent_warnings(windows, index, protected):
 
 def review_shot(pairs, seg, index, motion, protected=()):
     windows, warnings = beat_groups(pairs, seg)
+    # Include the opening action before a first absolute cue. It used to
+    # escape local density/staging review as soon as a later cue existed.
+    if windows and seg["start"] < windows[0][0]:
+        opening = list(prefix_rows(pairs, seg, windows[0][0]))
+        if action_text(opening).strip():
+            windows.insert(0, (seg["start"], windows[0][0], opening))
     stats = []
     if motion:
         warnings.extend(camera_warnings(pairs, f"第{index}镜", seg["end"]-seg["start"]))
@@ -334,6 +340,76 @@ def review_shot(pairs, seg, index, motion, protected=()):
             # Movement and cadence cues were already checked at shot level.
             warnings.extend(camera_warnings(rows, label, b-a, local_only=True))
     return stats, warnings
+
+
+# Review cues only. A missing match cannot establish off-screen time.
+CLASH = re.compile(r"交刃|交锋|对撞|相撞|撞实|激撞|对攻|抢刺|反挑|反击|挑中|磕偏|格挡|劈中|砸中|击中|掀掉|连打|连拳|对拳|拆招|架住")
+LINK = re.compile(r"两人|双方|双人|二人|对手|追兵|追者|守方|攻方|彼此|同框|"
+                  r"(?:逼|追|扑|压|退|冲|撞|滑|弹|擦|逼退)(?:近|至|到|过|回|开|向|上|抵|出|退|进|离|下|中)[^。！？，；\n]{0,5}(?:身前|肩后|胸甲|杆身|护臂|腕甲|前臂|肘边)|"
+                  r"(?:磕|压|拨|砸|挡|挑|架|接|撞|截|扭|扣|掀|弹|托)(?:上|偏|住|开|中|回|起|下|高|落|掉|实)[^。！？，；\n]{0,6}(?:刀|剑|枪|拳|刃|锋|杆|甲|臂|肩|手腕)|"
+                  r"(?:刀|剑|枪|拳|刃|锋|杆|甲|臂|肩|肘|护腕)[^。！？，；\n]{0,6}(?:交错|相碰|相撞|折回|被迫|被压|被震|失守|脱手)")
+INSERT = re.compile(r"倒影|微距|特写|眼部|瞳孔|靴|脚尖|鞋底|刀光|剑光|电弧|水墙|水幕|烟幕|雾墙|火墙|光幕|浪尖|浪头|爆光|碎屑|火星")
+HIT = re.compile(r"撞实|撞上|砸中|命中|击中|对撞|相撞|打中|劈中|碰撞|交刃")
+STICK = re.compile(r"(?:定格|停住|僵住|粘住|黏住|维持原姿|保持原姿|停留|静止|纹丝不动)[^。！？，；\n]{0,6}(?:秒|帧|等到|直到)|(?:火花|白光|爆光|光芒|特效)[^。！？，；\n]{0,6}(?:散尽|退尽|消失|结束)[^。！？，；\n]{0,3}才")
+BREAK = re.compile(r"弹开|分离|震退|甩开|倒飞|后仰|折回|失衡|滑脱|退开|后退|反弹|退步|弹起|飞出|崩开|后滑")
+INTENT = re.compile(r"角力|僵持|蓄力|有意停|刻意停|冻结时间|时间冻结|冲击帧|慢镜|慢动作|慢放|锁刀|锁刃|锁住|压制")
+
+
+# In a fast exchange, a full visual flourish between a blow and the
+# first visible response can invite an unintended held pose.
+_ARMOR_HIT = re.compile(r"掀掉|挑中|砸中|撞实|击中|命中|打中|劈中")
+_RECOIL = re.compile(r"转肩|折回|屈膝|膝.{0,2}折|失衡|滑脱|踉跄|后仰|弹开|甩开|被迫补步|倒飞|震退|翻身|滑退|肩.{0,3}(?:沉|歪|退|扭)")
+_FLOURISH = re.compile(r"水弧|白弧|月弧|光弧|光环|冲击波|火花|水花|电弧|光圈|光幕|气浪|飞墨|雨环")
+_FADE = re.compile(r"散尽|消退|熄灭|断成|散成|消失|退去|飞散|散开|落地|落尽")
+
+
+def delayed_response(body):
+    hits = list(_ARMOR_HIT.finditer(body))
+    for i, hit in enumerate(hits):
+        stop = hits[i+1].start() if i+1 < len(hits) else len(body)
+        response = _RECOIL.search(body, hit.end(), stop)
+        if response is None:
+            continue
+        gap = body[hit.end():response.start()]
+        effect = _FLOURISH.search(gap)
+        if effect and _FADE.search(gap, effect.end()) and not INTENT.search(gap):
+            return hit[0], effect[0], response[0]
+    return None
+
+
+def fight_warnings(groups, shots):
+    """Find runs bracketed by action, plus explicit holds before recoil."""
+    bodies = [action_text(g) for g in groups]
+    notes = []
+    anchor = None
+    for i, body in enumerate(bodies):
+        if i and shots[i-1]["end"] != shots[i]["start"]:
+            anchor = None
+        if not INTENT.search(body):
+            delayed = delayed_response(body)
+            if delayed:
+                strike, effect, reaction = delayed
+                notes.append(f"第{i+1}镜「{strike}」与「{reaction}」之间写完了「{effect}」的起落。"
+                             "查身体是否要等特效退场，快击可让受力与接触同起，余迹留在原地。")
+            hit = HIT.search(body)
+            hold = hit and STICK.search(body, hit.end())
+            if (hold and not BREAK.search(body, hit.end(), hold.start())
+                    and BREAK.search(body, hold.end())):
+                notes.append(f"第{i+1}镜命中后可能停等特效或定姿才回弹。核对受力者何时换姿，"
+                             "若需快击，让肘或肩先离线，效果跟随余势。指定停格保留")
+        if LINK.search(body) or CLASH.search(body):
+            if anchor is not None and i-anchor >= 4:
+                run = bodies[anchor+1:i]
+                a, b = shots[anchor+1]["start"], shots[i-1]["end"]
+                if (sum(bool(INSERT.search(s)) for s in run) >= 2
+                        and any(CLASH.search(s) for s in bodies[max(0,anchor-1):anchor+1])
+                        and CLASH.search(body)
+                        and not any(INTENT.search(s) for s in run)):
+                    notes.append(f"第{anchor+2}–{i}镜 {a:g}–{b:g}秒连续细节或特效之间缺少明确的双方位置线索。"
+                                 "回看追击者如何逼近、对手怎样被迫改招。若有意藏人，核对进入遮挡和重现方向。"
+                                 "这是文字候选区间，不能当作成片断点时长")
+            anchor = i
+    return notes
 
 
 def repeated_routes(groups):

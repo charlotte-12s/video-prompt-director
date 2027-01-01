@@ -167,6 +167,42 @@ def continuous(window, observed, frame, fps, name, splits=(), voice=_ABSENT):
     return ('待核' if voice is None else '标记相符'), result
 
 
+def reveal(row, frame, name):
+    """A required on-screen uncovering. Only inspect the manually tagged view."""
+    window, trigger, runs = row['window'], row['trigger'], row['observed']
+    require(isinstance(window, list) and len(window) == 2, name+' 需要揭晓核查区间')
+    start, stop = frame(window[0]), frame(window[1], True)
+    require(start < stop, name+' 区间需正长')
+    if trigger is not None and trigger != 'absent':
+        require(start <= frame(trigger) < stop, name+' 揭开动作起帧须在区间内')
+    require(runs is None or isinstance(runs, list), name+' observed 须为区间列表或 null')
+    first, cursor, gaps = None, start, []
+    for run in runs or []:
+        require(isinstance(run, list) and len(run) == 3, name+' 需要 [起帧,止帧,可见状态]')
+        a, b, status = frame(run[0]), frame(run[1], True), run[2]
+        require(cursor <= a < b <= stop, name+' 标记须有序、无重叠且在核查区间内')
+        require(status in ('covered','partial','full','unknown'), name+' 可见状态无效')
+        if cursor < a:
+            gaps.append([cursor,a])
+        if status == 'unknown':
+            gaps.append([a,b])
+        elif status in ('partial','full') and first is None:
+            first = a
+        cursor = b
+    if cursor < stop:
+        gaps.append([cursor,stop])
+    details = dict(window=window, trigger=trigger, first_seen=first, unverified=gaps)
+    if trigger == 'absent':
+        return '偏离', dict(details, reason='确认未见要求的揭开动作')
+    if first is not None and trigger is not None and first < trigger:
+        return '偏离', dict(details, reason='动作前已经露出', early_frames=trigger-first)
+    if gaps or trigger is None or trigger == start:
+        return '待核', dict(details, reason='缺少动作前的遮挡、起帧或连续画面证据')
+    if first is None:
+        return '偏离', dict(details, reason='目标在核查区间内始终未露出')
+    return '标记相符', details
+
+
 def cadence_runs(points, gaps):
     """Runs of at least three identical intervals, not a quality verdict."""
     at, runs = 0, []
@@ -177,6 +213,33 @@ def cadence_runs(points, gaps):
                              interval_frames=step, intervals=count))
         at += count
     return runs
+
+
+def benchmark(row, frame, fps, name):
+    """Compare manually paired landmarks in real time, with no rounding at the boundary."""
+    ref = row["reference"]
+    require(isinstance(ref, dict) and set(ref) == {"source", "fps", "frames", "start", "end"}
+            and label(ref["source"]), name+" 参照需注明来源、帧率、总帧数、起止帧")
+    ref_fps = Fraction(str(ref["fps"]))
+    total = ref["frames"]
+    require(ref_fps > 0 and type(total) is int and total > 0, name+" 参照帧率或总帧数无效")
+    a, b = row["start"], row["end"]
+    x, y = ref["start"], ref["end"]
+    for n in (x, y):
+        require(n is None or (type(n) is int and 0 <= n < total), name+" 参照事件帧无效")
+    for n in (a, b):
+        if n is not None:
+            frame(n)
+    require(x is None or y is None or x < y, name+" 参照事件顺序错误")
+    require(a is None or b is None or a <= b, name+" 实测事件顺序错误")
+    detail = dict(reference=ref, start=a, end=b)
+    if None in (a, b, x, y):
+        return "待核", detail
+    actual = (b-a)/fps
+    target = (y-x)/ref_fps
+    detail.update(seconds=round(float(actual), 5), reference_seconds=round(float(target), 5),
+                  delta_seconds=round(float(actual-target), 5), max_delay_frames=int(target*fps))
+    return ("偏离" if actual > target else "标记相符"), detail
 
 
 def audit(data, video=None):
@@ -206,7 +269,10 @@ def audit(data, video=None):
         keys = {'name', 'type', 'note'}
         actual = row.get('observed')
         state, details = '仅测量', {}
-        if kind == 'events':
+        if kind == 'reveal':
+            keys.update(('window','trigger','observed'))
+            state, details = reveal(row, frame, name)
+        elif kind == 'events':
             keys.update(('expected', 'observed'))
             expected = row['expected']
             require(isinstance(expected, list) and all(map(label, expected)), name+' 预期须为事件名列表')
@@ -279,6 +345,9 @@ def audit(data, video=None):
                 details = dict(observed=points, interval_frames=gaps,
                                interval_seconds=[round(float(n/fps),4) for n in gaps],
                                equal_runs=cadence_runs(points, gaps))
+        elif kind == "benchmark":
+            keys.update(("start", "end", "reference"))
+            state, details = benchmark(row, frame, fps, name)
         elif kind in ('span','offset'):
             keys.update(('start','end','min_frames','max_frames'))
             a,b = row['start'],row['end']
