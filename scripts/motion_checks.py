@@ -361,6 +361,9 @@ _ARMOR_HIT = re.compile(r"掀掉|挑中|砸中|撞实|击中|命中|打中|劈�
 _RECOIL = re.compile(r"转肩|折回|屈膝|膝.{0,2}折|失衡|滑脱|踉跄|后仰|弹开|甩开|被迫补步|倒飞|震退|翻身|滑退|肩.{0,3}(?:沉|歪|退|扭)")
 _FLOURISH = re.compile(r"水弧|白弧|月弧|光弧|光环|冲击波|火花|水花|电弧|光圈|光幕|气浪|飞墨|雨环")
 _FADE = re.compile(r"散尽|消退|熄灭|断成|散成|消失|退去|飞散|散开|落地|落尽")
+_TETHER_CHAIN = re.compile(r"铁索|铁链|锁链|长链|长索|钢索|黑索")
+_TETHER_ANCHOR = re.compile(r"石桩|门桩|青石柱|石柱|木桩|地桩|铁环|柱环|桩环|拴在|扣牢")
+_TETHER_INTERACT = re.compile(r"缠|拽|扯|拉|甩|抡|抽|扫|砸断|崩断|砸碎|砸实|硬架|滑过|钻过")
 
 
 def delayed_response(body):
@@ -382,7 +385,13 @@ def fight_warnings(groups, shots):
     bodies = [action_text(g) for g in groups]
     notes = []
     anchor = None
+    tether_shots = []
+    tether_anchored = False
     for i, body in enumerate(bodies):
+        if _TETHER_CHAIN.search(body) and _TETHER_INTERACT.search(body):
+            tether_shots.append(i + 1)
+            if _TETHER_ANCHOR.search(body):
+                tether_anchored = True
         if i and shots[i-1]["end"] != shots[i]["start"]:
             anchor = None
         if not INTENT.search(body):
@@ -409,6 +418,10 @@ def fight_warnings(groups, shots):
                                  "回看追击者如何逼近、对手怎样被迫改招。若有意藏人，核对进入遮挡和重现方向。"
                                  "这是文字候选区间，不能当作成片断点时长")
             anchor = i
+    if tether_anchored and len(tether_shots) >= 3:
+        sample = "、".join(f"第{n}镜" for n in tether_shots[:4])
+        notes.append(f"多镜连续追踪拴桩柔性链索（{sample}等共{len(tether_shots)}镜）。"
+                     "纯文生跨镜极易出现链条分叉、粗细漂移或桩柱瞬移，可改单件刚性兵器，或将软链动作收束在单镜内。")
     return notes
 
 

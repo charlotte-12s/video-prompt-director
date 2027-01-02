@@ -49,6 +49,7 @@ video-prompt-director/
 │   ├── art-and-camera.md                      # 画面细节、镜头路线、密集动作和道具回收
 │   ├── sports-direction.md                    # 体育动作、球路、竞速、动态材质与原速复查
 │   ├── fight-direction.md                     # 攻防、招式机制、动作张力与原速验收
+│   ├── weapon-and-acting-craft.md             # 冷兵器力学、残影边界、文武微表演与防穿帮规范
 │   ├── take-check.md                          # 人工标记格式与核算示例
 │   ├── action-rhythms.md                      # 近战、追逐、竞赛等整段节奏示例
 │   ├── visual-tension.md                      # 画面张力、动作爆发与专项复查
@@ -64,6 +65,7 @@ video-prompt-director/
 │   ├── motion_checks.py                       # 局部时段、节奏与机位复核
 │   ├── effect_checks.py                       # 强闪、媒介与明暗提示
 │   ├── check_series.py                        # 只读比对项目提供的系列记录
+│   ├── check_cuts.py                          # 显式跨镜状态机校验（道具归属/伤损/一次性事件）
 │   ├── check_take.py                          # 核算成片的事件顺序、时长与声画偏移
 │   ├── compare_revisions.py                   # 对齐两稿事件，检查时长变化与关键短语位置
 │   └── check_prompt.py                        # 确定性校验工具（时间轴 / 字数 / 净稿污染 / 引用检查）
@@ -151,6 +153,9 @@ python3 scripts/check_prompt.py tests/sample_multiref_8s.txt --clean --max-bytes
 
 # 校验 Skill 目录结构与内部相对链接完整性
 python3 scripts/check_prompt.py --check-skill .
+
+# 校验跨镜显式状态机（道具归属、伤损不可逆、一次性事件与总时长）
+python3 scripts/check_cuts.py 状态表.json
 ```
 
 `--assets` 按图片、视频、音频各自从 1 开始连续编号，检查形如 `@图片1`、`@video1` 的引用。仅在目标入口这样编号时使用，不验证平台是否已接收素材。`--verbatim` 检查每个指定片段是否原样出现，角色归属和语速仍需人工核对。

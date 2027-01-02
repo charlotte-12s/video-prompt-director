@@ -88,6 +88,9 @@ NEGATIVE_CUE_PATTERN = re.compile(
     r"|未[露触再回头举]|无[五官字墨光声笑红针字幕水印配乐对白盖袋表领带说话口型触发遮挡]"
     r"|没有|别让|没[折有]|禁[止用])"
 )
+NEGATIVE_SECTION_PATTERN = re.compile(
+    r"(?m)^[ \t]*(?:#{1,6}\s*)?(?:【(?:负面词|负向词|负向提示词|负面提示词)】|(?:负面词|负向提示词|负面提示词)[：:])"
+)
 SUBSECOND_TIMECODE_PATTERN = re.compile(r"(?<![0-9.:])\d+\.\d{2}\s*(?:秒|s\b)", re.I)
 OFFSCREEN_LIMB_PATTERN = re.compile(
     r"(?:画外.{0,8}[手腕指脚鞋袖]|画外的.{0,6}[手腕指脚鞋袖])"
@@ -581,6 +584,10 @@ def check_prompt_file(
     reveal_notes = []
     if clean_mode or check_risks:
         pic_text = "\n".join(line for _, line in picture_lines(text))
+        if NEGATIVE_SECTION_PATTERN.search(text):
+            risk_warnings.append(
+                "检测到独立【负面词/负向提示词】段落：无独立负向栏的视频入口（如可灵单框提交）易将负面词反向激活为穿帮元素，建议改写为正向可见约束或单独填入平台负向栏。"
+            )
         neg_hits = NEGATIVE_CUE_PATTERN.findall(pic_text)
         if len(neg_hits) >= 3:
             sample = "、".join(dict.fromkeys(neg_hits[:6]))
